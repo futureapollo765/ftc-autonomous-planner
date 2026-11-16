@@ -1,0 +1,763 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { zipSync, strToU8, type Zippable } from "fflate";
+import {
+  exampleProject,
+  parseProject,
+  serializeProject,
+  validateProject,
+  projectHash,
+  calibrationStatus,
+  type Project,
+  type Step,
+} from "../../../packages/project/index.ts";
+import {
+  displayAngle,
+  displayDistance,
+  storedAngle,
+  storedDistance,
+} from "../../../packages/geometry/index.ts";
+import {
+  resolveProject,
+  matchingResult,
+  poseAt,
+  type CompilationResult,
+} from "../../../packages/planning/index.ts";
+import { RobotInspector } from "./RobotInspector.tsx";
+import { Field } from "./Field.tsx";
+import "./style.css";
+
+function download(name: string, content: BlobPart, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function NumberField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <label className="field">
+      {label}
+      <input
+        type="number"
+        step="any"
+        value={draft ?? Number(value.toFixed(4))}
+        onFocus={() => setDraft(String(Number(value.toFixed(4))))}
+        onBlur={() => setDraft(null)}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          if (Number.isFinite(event.target.valueAsNumber))
+            onChange(event.target.valueAsNumber);
+        }}
+      />
+    </label>
+  );
+}
+
+function App() {
+  const [history, setHistory] = useState<{
+    past: Project[];
+    present: Project;
+    future: Project[];
+  }>({ past: [], present: exampleProject(), future: [] });
+  const project = history.present;
+  const [tab, setTab] = useState<"route" | "robot">("route");
+  const [selected, setSelected] = useState(-1);
+  const [result, setResult] = useState<CompilationResult>();
+  const [status, setStatus] = useState("Compiling Road Runner trajectory…");
+  const [message, setMessage] = useState("");
+  const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const revision = projectHash(project);
+  const generation = useRef(0);
+  const loadInput = useRef<HTMLInputElement>(null);
+  const issues = validateProject(project, "export");
+  const errors = issues.filter((issue) => issue.severity === "error");
+  const currentResult =
+    result?.projectRevision === revision ? result : undefined;
+  const pose =
+    poseAt(currentResult?.samples ?? [], time) ?? project.routine.start;
+  const change = (mutate: (draft: Project) => void) => {
+    setPlaying(false);
+    setHistory((previous) => {
+      const draft = structuredClone(previous.present);
+      mutate(draft);
+      return {
+        past: [...previous.past.slice(-99), previous.present],
+        present: draft,
+        future: [],
+      };
+    });
+  };
+  const replace = (next: Project) => {
+    setPlaying(false);
+    setHistory((previous) => ({
+      past: [...previous.past.slice(-99), previous.present],
+      present: next,
+      future: [],
+    }));
+    setSelected(-1);
+    setTime(0);
+  };
+  const undo = () => {
+    setPlaying(false);
+    setHistory((state) =>
+      state.past.length
+        ? {
+            past: state.past.slice(0, -1),
+            present: state.past.at(-1)!,
+            future: [state.present, ...state.future],
+          }
+        : state,
+    );
+  };
+  const redo = () => {
+    setPlaying(false);
+    setHistory((state) =>
+      state.future.length
+        ? {
+            past: [...state.past, state.present],
+            present: state.future[0],
+            future: state.future.slice(1),
+          }
+        : state,
+    );
+  };
+  useEffect(() => {
+    let active = true;
+    fetch("/api/project")
+      .then((response) => response.json())
+      .then((value) => {
+        if (active)
+          setHistory({
+            past: [],
+            present: parseProject(JSON.stringify(value)),
+            future: [],
+          });
+      })
+      .catch((error) => setMessage(String(error)));
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    const token = ++generation.current;
+    const controller = new AbortController();
+    setPlaying(false);
+    setTime(0);
+    let request;
+    try {
+      request = resolveProject(project);
+    } catch (error) {
+      setStatus(String(error));
+      return;
+    }
+    setStatus("Compiling Road Runner trajectory…");
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch("/api/preview", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: serializeProject(project),
+          signal: controller.signal,
+        });
+        const value = await response.json();
+        if (!response.ok) throw new Error(value.error);
+        if (token === generation.current && matchingResult(request, value)) {
+          setResult(value);
+          setStatus("Road Runner trajectory preview");
+        }
+      } catch (error) {
+        if (!controller.signal.aborted && token === generation.current)
+          setStatus(error instanceof Error ? error.message : String(error));
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [revision]);
+  useEffect(() => {
+    if (!playing || !currentResult) return;
+    let frame: number,
+      previous = performance.now();
+    const tick = (now: number) => {
+      const delta = (now - previous) / 1000;
+      previous = now;
+      setTime((value) => {
+        const next = value + delta;
+        if (next >= currentResult.duration) {
+          setPlaying(false);
+          return currentResult.duration;
+        }
+        return next;
+      });
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, currentResult]);
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === "z" &&
+        !(event.target instanceof HTMLInputElement)
+      ) {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+      }
+    };
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+  const add = (step: Step) => {
+    change((draft) => draft.routine.steps.push(step));
+    setSelected(project.routine.steps.length);
+  };
+  const positionAtEnd = () => {
+    let point = { ...project.routine.start };
+    for (const step of project.routine.steps) {
+      if (step.type === "line" || step.type === "spline")
+        point = { ...point, x: step.x, y: step.y };
+      if (step.type === "turn") point.heading += step.angle;
+    }
+    return point;
+  };
+  const exportJava = async () => {
+    try {
+      const response = await fetch("/api/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: serializeProject(project),
+      });
+      const value = await response.json();
+      if (!response.ok) throw new Error(value.error);
+      const files: Zippable = Object.fromEntries(
+        Object.entries(value as Record<string, string>).map(
+          ([path, content]) => [
+            path,
+            [strToU8(content), { mtime: new Date("2000-01-01T00:00:00Z") }] as [
+              Uint8Array,
+              { mtime: Date },
+            ],
+          ],
+        ),
+      );
+      download(
+        "ftc-autonomous.zip",
+        zipSync(files) as BlobPart,
+        "application/zip",
+      );
+      setMessage(
+        "Java bundle exported. See INTEGRATION.md for the pinned FTC template.",
+      );
+    } catch (error) {
+      setMessage(String(error));
+    }
+  };
+  const distance = (value: number) =>
+    displayDistance(value, project.ui.distanceUnit);
+  const angle = (value: number) => displayAngle(value, project.ui.angleUnit);
+  const step = project.routine.steps[selected];
+  return (
+    <div className="app">
+      <header>
+        <div className="brand">
+          <span className="brand-mark">↗</span>
+          <div>
+            FTC Autonomous Planner
+            <small>Robot configuration & route studio</small>
+          </div>
+        </div>
+        <div className="header-actions">
+          <button onClick={() => loadInput.current?.click()}>
+            Open project
+          </button>
+          <button
+            onClick={() =>
+              download(
+                "project.ftcplan.json",
+                serializeProject(project),
+                "application/json",
+              )
+            }
+          >
+            Save project
+          </button>
+          <button
+            className="primary"
+            disabled={errors.length > 0}
+            onClick={exportJava}
+          >
+            Export Java ↗
+          </button>
+        </div>
+      </header>
+      <input
+        ref={loadInput}
+        type="file"
+        accept=".json"
+        hidden
+        aria-label="Load project file"
+        onChange={async (event) => {
+          try {
+            const file = event.target.files?.[0];
+            if (file) {
+              replace(parseProject(await file.text()));
+              setMessage(`Loaded ${file.name}`);
+            }
+          } catch (error) {
+            setMessage(String(error));
+          }
+          event.target.value = "";
+        }}
+      />
+      <div className="project-bar">
+        <input
+          className="project-name"
+          aria-label="Project name"
+          value={project.name}
+          onChange={(event) =>
+            change((draft) => {
+              draft.name = event.target.value;
+            })
+          }
+        />
+        <span className="muted">
+          Mecanum ·{" "}
+          {project.robot.localization.type === "drive-encoders"
+            ? "drive encoders + IMU"
+            : "two-pod preview only"}{" "}
+          · Road Runner 1.0.1
+        </span>
+        <div className="history">
+          <button disabled={!history.past.length} onClick={undo}>
+            Undo
+          </button>
+          <button disabled={!history.future.length} onClick={redo}>
+            Redo
+          </button>
+        </div>
+      </div>
+      <main>
+        <aside className="panel inspector">
+          <nav>
+            <button
+              className={tab === "route" ? "active" : ""}
+              onClick={() => setTab("route")}
+            >
+              Autonomous route
+            </button>
+            <button
+              className={tab === "robot" ? "active" : ""}
+              onClick={() => setTab("robot")}
+            >
+              Robot inspector
+            </button>
+          </nav>
+          {tab === "robot" ? (
+            <RobotInspector project={project} onChange={change} />
+          ) : (
+            <>
+              <section className="section">
+                <div className="section-title">
+                  <h2>Starting pose</h2>
+                  <button
+                    className="text-button"
+                    onClick={() => setSelected(-1)}
+                  >
+                    Select
+                  </button>
+                </div>
+                <div className="fields">
+                  <NumberField
+                    label={`Start X (${project.ui.distanceUnit})`}
+                    value={distance(project.routine.start.x)}
+                    onChange={(value) =>
+                      change((draft) => {
+                        draft.routine.start.x = storedDistance(
+                          value,
+                          project.ui.distanceUnit,
+                        );
+                      })
+                    }
+                  />
+                  <NumberField
+                    label={`Start Y (${project.ui.distanceUnit})`}
+                    value={distance(project.routine.start.y)}
+                    onChange={(value) =>
+                      change((draft) => {
+                        draft.routine.start.y = storedDistance(
+                          value,
+                          project.ui.distanceUnit,
+                        );
+                      })
+                    }
+                  />
+                  <NumberField
+                    label={`Heading (${project.ui.angleUnit})`}
+                    value={angle(project.routine.start.heading)}
+                    onChange={(value) =>
+                      change((draft) => {
+                        draft.routine.start.heading = storedAngle(
+                          value,
+                          project.ui.angleUnit,
+                        );
+                      })
+                    }
+                  />
+                </div>
+              </section>
+              <section className="section">
+                <h2>Sequence</h2>
+                <div className="step-list">
+                  {project.routine.steps.map((item, index) => (
+                    <button
+                      key={index}
+                      className={`step ${selected === index ? "selected" : ""}`}
+                      onClick={() => setSelected(index)}
+                    >
+                      <span className="step-symbol">
+                        {item.type === "line"
+                          ? "↗"
+                          : item.type === "turn"
+                            ? "↺"
+                            : item.type === "wait"
+                              ? "◷"
+                              : "∿"}
+                      </span>
+                      <span>
+                        {item.type === "line"
+                          ? "Straight move"
+                          : item.type === "turn"
+                            ? "Turn in place"
+                            : item.type === "wait"
+                              ? "Wait"
+                              : "Spline"}
+                        <small>
+                          {item.type === "line" || item.type === "spline"
+                            ? `${distance(item.x).toFixed(1)}, ${distance(item.y).toFixed(1)} ${project.ui.distanceUnit}`
+                            : item.type === "turn"
+                              ? `${angle(item.angle).toFixed(1)} ${project.ui.angleUnit}`
+                              : `${item.seconds} s`}
+                        </small>
+                      </span>
+                      <span className="step-index">{index + 1}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="add-actions">
+                  <button
+                    onClick={() => {
+                      const end = positionAtEnd();
+                      add({
+                        type: "line",
+                        x: end.x + 24 * Math.cos(end.heading),
+                        y: end.y + 24 * Math.sin(end.heading),
+                      });
+                    }}
+                  >
+                    + Line
+                  </button>
+                  <button
+                    onClick={() => add({ type: "turn", angle: Math.PI / 2 })}
+                  >
+                    + Turn
+                  </button>
+                  <button onClick={() => add({ type: "wait", seconds: 1 })}>
+                    + Wait
+                  </button>
+                </div>
+              </section>
+              {step && (
+                <section className="section">
+                  <div className="section-title">
+                    <h2>Edit step {selected + 1}</h2>
+                    <button
+                      onClick={() => {
+                        change((draft) =>
+                          draft.routine.steps.splice(selected, 1),
+                        );
+                        setSelected(-1);
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                  <div className="fields">
+                    {(step.type === "line" || step.type === "spline") &&
+                      (["x", "y"] as const).map((axis) => (
+                        <NumberField
+                          key={axis}
+                          label={`Target ${axis.toUpperCase()} (${project.ui.distanceUnit})`}
+                          value={distance(step[axis])}
+                          onChange={(value) =>
+                            change((draft) => {
+                              const item = draft.routine.steps[selected];
+                              if (
+                                item.type === "line" ||
+                                item.type === "spline"
+                              )
+                                item[axis] = storedDistance(
+                                  value,
+                                  project.ui.distanceUnit,
+                                );
+                            })
+                          }
+                        />
+                      ))}
+                    {step.type === "turn" && (
+                      <NumberField
+                        label={`Turn angle (${project.ui.angleUnit})`}
+                        value={angle(step.angle)}
+                        onChange={(value) =>
+                          change((draft) => {
+                            const item = draft.routine.steps[selected];
+                            if (item.type === "turn")
+                              item.angle = storedAngle(
+                                value,
+                                project.ui.angleUnit,
+                              );
+                          })
+                        }
+                      />
+                    )}
+                    {step.type === "wait" && (
+                      <NumberField
+                        label="Wait duration (s)"
+                        value={step.seconds}
+                        onChange={(value) =>
+                          change((draft) => {
+                            const item = draft.routine.steps[selected];
+                            if (item.type === "wait") item.seconds = value;
+                          })
+                        }
+                      />
+                    )}
+                    {step.type === "spline" &&
+                      (["startTangent", "endTangent"] as const).map((key) => (
+                        <NumberField
+                          key={key}
+                          label={`${key} (${project.ui.angleUnit})`}
+                          value={angle(step[key])}
+                          onChange={(value) =>
+                            change((draft) => {
+                              const item = draft.routine.steps[selected];
+                              if (item.type === "spline")
+                                item[key] = storedAngle(
+                                  value,
+                                  project.ui.angleUnit,
+                                );
+                            })
+                          }
+                        />
+                      ))}
+                  </div>
+                  {step.type === "turn" && (
+                    <p className="muted">
+                      Positive turns counterclockwise. Angles beyond 360° retain
+                      the full turn.
+                    </p>
+                  )}
+                </section>
+              )}
+              <details className="section">
+                <summary>Field & display</summary>
+                <div className="fields">
+                  {(["width", "height", "grid"] as const).map((key) => (
+                    <NumberField
+                      key={key}
+                      label={`Field ${key} (${project.ui.distanceUnit})`}
+                      value={distance(project.field[key])}
+                      onChange={(value) =>
+                        change((draft) => {
+                          draft.field[key] = storedDistance(
+                            value,
+                            project.ui.distanceUnit,
+                          );
+                        })
+                      }
+                    />
+                  ))}
+                  <label className="field">
+                    Distance units
+                    <select
+                      value={project.ui.distanceUnit}
+                      onChange={(event) =>
+                        change((draft) => {
+                          draft.ui.distanceUnit = event.target.value as
+                            | "in"
+                            | "mm";
+                        })
+                      }
+                    >
+                      <option value="in">Inches</option>
+                      <option value="mm">Millimeters</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    Angle units
+                    <select
+                      value={project.ui.angleUnit}
+                      onChange={(event) =>
+                        change((draft) => {
+                          draft.ui.angleUnit = event.target.value as
+                            | "deg"
+                            | "rad";
+                        })
+                      }
+                    >
+                      <option value="deg">Degrees</option>
+                      <option value="rad">Radians</option>
+                    </select>
+                  </label>
+                </div>
+              </details>
+            </>
+          )}
+        </aside>
+        <section className="workspace">
+          <div className="workspace-heading">
+            <div>
+              <h1>Field preview</h1>
+              <p className="muted">Centered origin · +X right · +Y up</p>
+            </div>
+            <button
+              className={adding ? "active" : ""}
+              onClick={() => setAdding(!adding)}
+            >
+              {adding ? "Click field to place endpoint" : "Place line on field"}
+            </button>
+          </div>
+          <Field
+            project={project}
+            result={currentResult}
+            pose={pose}
+            selected={selected}
+            onSelect={setSelected}
+            adding={adding}
+            onAdd={(x, y) => {
+              add({
+                type: "line",
+                x: Math.round(x * 100) / 100,
+                y: Math.round(y * 100) / 100,
+              });
+              setAdding(false);
+            }}
+            onMove={(index, x, y) =>
+              change((draft) => {
+                if (index === -1) {
+                  draft.routine.start.x = x;
+                  draft.routine.start.y = y;
+                } else {
+                  const item = draft.routine.steps[index];
+                  if (item.type === "line" || item.type === "spline") {
+                    item.x = x;
+                    item.y = y;
+                  }
+                }
+              })
+            }
+          />
+          <div className="canvas-caption">
+            <span>Drag a point to edit its position</span>
+            <span>Calibration {calibrationStatus(project)}</span>
+          </div>
+          <div className="playback">
+            <button
+              className="play-button"
+              disabled={!currentResult || currentResult.duration === 0}
+              onClick={() => {
+                if (time >= currentResult!.duration) setTime(0);
+                setPlaying(!playing);
+              }}
+            >
+              {playing ? "Pause" : "Play"}
+            </button>
+            <input
+              aria-label="Playback timeline"
+              type="range"
+              min="0"
+              max={currentResult?.duration ?? 0}
+              step="0.01"
+              value={time}
+              disabled={!currentResult}
+              onChange={(event) => {
+                setPlaying(false);
+                setTime(Number(event.target.value));
+              }}
+            />
+            <span className="time">
+              {time.toFixed(2)} / {(currentResult?.duration ?? 0).toFixed(2)} s
+            </span>
+          </div>
+          <div className="trajectory-status" role="status">
+            <span
+              className={currentResult ? "status-dot ready" : "status-dot"}
+            />
+            <div>
+              <strong>
+                {currentResult
+                  ? "Road Runner trajectory preview"
+                  : "Geometric preview"}
+              </strong>
+              <small>
+                {currentResult
+                  ? "Commanded timing · physical tracking requires robot testing"
+                  : status}
+              </small>
+            </div>
+            <span className="pose-readout">
+              X {distance(pose.x).toFixed(1)} · Y {distance(pose.y).toFixed(1)}{" "}
+              · {angle(pose.heading).toFixed(1)} {project.ui.angleUnit}
+            </span>
+          </div>
+        </section>
+      </main>
+      <footer>
+        {message && (
+          <div className="notice" role="status">
+            {message}
+            <button onClick={() => setMessage("")} aria-label="Dismiss message">
+              ×
+            </button>
+          </div>
+        )}
+        {issues.length > 0 && (
+          <details className="validation" open={errors.length > 0}>
+            <summary>
+              {errors.length
+                ? `${errors.length} issue${errors.length === 1 ? "" : "s"} to resolve before export`
+                : "Example calibration assumptions"}{" "}
+              · {issues.length} message{issues.length === 1 ? "" : "s"}
+            </summary>
+            <ul>
+              {issues.map((issue, index) => (
+                <li
+                  key={index}
+                  className={issue.severity === "error" ? "error" : "warning"}
+                >
+                  <strong>{issue.path}</strong> — {issue.message}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </footer>
+    </div>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
