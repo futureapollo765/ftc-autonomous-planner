@@ -1,0 +1,28 @@
+{
+  "projectRevision": "desktop-proof",
+  "configurationRevision": "assumed-example-constraints",
+  "motion": {
+    "start": {
+      "x": -24,
+      "y": 5,
+      "heading": 3
+    },
+    "constraints": {
+      "maxWheelVel": 45,
+      "minProfileAccel": -27,
+      "maxProfileAccel": 30,
+      "maxAngVel": 2.5,
+      "maxAngAccel": 3.1,
+      "effectiveTrackWidth": 14.25,
+      "lateralMultiplier": 1.3
+    },
+    "operations": [
+      { "type": "line", "x": 0, "y": 5, "tangent": 0 },
+      { "type": "spline", "x": 26, "y": 21, "startTangent": 0, "endTangent": 1.1 },
+      { "type": "turn", "angle": 7.2 },
+      { "type": "wait", "seconds": 0.75 },
+      { "type": "turn", "angle": -8.3 },
+      { "type": "wait", "seconds": 0.25 }
+    ]
+  }
+}

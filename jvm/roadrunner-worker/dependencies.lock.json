@@ -1,0 +1,52 @@
+[
+  {
+    "artifact": "com.acmerobotics.roadrunner:core:1.0.1",
+    "url": "https://maven.brott.dev/com/acmerobotics/roadrunner/core/1.0.1/core-1.0.1.jar",
+    "sha256": "a23f507bc28982be1340ce642e7494151c3ad540285093460e323a799ace8ba1"
+  },
+  {
+    "artifact": "com.acmerobotics.roadrunner:actions:1.0.1",
+    "url": "https://maven.brott.dev/com/acmerobotics/roadrunner/actions/1.0.1/actions-1.0.1.jar",
+    "sha256": "4890d81b6433499dc012a4ba718c465dc7a8f1a42ca7bb879646d27073676e00"
+  },
+  {
+    "artifact": "com.acmerobotics.dashboard:core:0.5.1",
+    "url": "https://maven.brott.dev/com/acmerobotics/dashboard/core/0.5.1/core-0.5.1.jar",
+    "sha256": "a3a3c43b86eb54ee9ca424bbfd60339e01fdaa154dde238d3b6864c3bca1ac7f"
+  },
+  {
+    "artifact": "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.0",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.9.0/kotlin-stdlib-jdk8-1.9.0.jar",
+    "sha256": "a59fa24fdf1ffb594baecdbf0fd10010f977cea10236d487fe3464977a7377fa"
+  },
+  {
+    "artifact": "org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.0",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.9.0/kotlin-stdlib-jdk7-1.9.0.jar",
+    "sha256": "b7979a7aac94055f0d9f1fd3b47ce5ffe1cb6032a842ba9fbe7186f085289178"
+  },
+  {
+    "artifact": "org.jetbrains.kotlin:kotlin-stdlib:1.9.0",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.0/kotlin-stdlib-1.9.0.jar",
+    "sha256": "35aeffbe2db5aa446072cee50fcee48b7fa9e2fc51ca37c0cc7d7d0bc39d952e"
+  },
+  {
+    "artifact": "org.jetbrains.kotlin:kotlin-stdlib-common:1.9.0",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib-common/1.9.0/kotlin-stdlib-common-1.9.0.jar",
+    "sha256": "283274204bd7c020789ec46f8f8e72af4244d7f550b3392a57e5ca006ad7aa2c"
+  },
+  {
+    "artifact": "org.jetbrains:annotations:13.0",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0.jar",
+    "sha256": "ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478"
+  },
+  {
+    "artifact": "com.google.code.gson:gson:2.11.0",
+    "url": "https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar",
+    "sha256": "57928d6e5a6edeb2abd3770a8f95ba44dce45f3b23b7a9dc2b309c581552a78b"
+  },
+  {
+    "artifact": "com.google.errorprone:error_prone_annotations:2.27.0",
+    "url": "https://repo.maven.apache.org/maven2/com/google/errorprone/error_prone_annotations/2.27.0/error_prone_annotations-2.27.0.jar",
+    "sha256": "24c923372c58e35d0b9f16a028929bb9aedc77521867c274f2bd0735df5ba1f5"
+  }
+]

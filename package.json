@@ -1,0 +1,31 @@
+{
+  "name": "ftc-autonomous-planner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "^20.19.0 || >=22.12.0" },
+  "scripts": {
+    "dev": "vite --config apps/editor/vite.config.ts",
+    "build": "tsc --noEmit && vite build --config apps/editor/vite.config.ts",
+    "start": "vite preview --config apps/editor/vite.config.ts",
+    "planner": "tsx apps/cli/index.ts",
+    "test": "node --import tsx --test 'packages/**/*.test.ts' 'tests/*.test.ts'",
+    "test:browser": "playwright test"
+  },
+  "dependencies": {
+    "@noble/hashes": "1.8.0",
+    "fflate": "0.8.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "22.20.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "8.3.8"
+  }
+}

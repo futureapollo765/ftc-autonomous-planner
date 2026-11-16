@@ -1,0 +1,12 @@
+node_modules/
+dist/
+out/
+.cache/
+.gradle/
+.gradle-user-home/
+build/
+local.properties
+test-results/
+playwright-report/
+.DS_Store
+*.log
