@@ -97,13 +97,15 @@ const device = z.discriminatedUnion('kind', [
 const deviceStep = z.object({type: z.literal('device'), deviceId: z.string(),
   command: z.enum(['power', 'velocity', 'position', 'stop']), value: finite.optional(),
 }).strict()
+const pathMarker = deviceStep.omit({type:true}).extend({id:z.string(), progress:finite}).strict()
+const markers = z.array(pathMarker).optional()
 
 const step = z.discriminatedUnion('type', [
-  point.extend({ type: z.literal('line') }),
+  point.extend({ type: z.literal('line'), markers }),
   point.extend({ type: z.literal('bezier'), control1: point, control2: point,
-    headingMode: z.enum(['constant', 'linear', 'tangent']).default('constant'), endHeading: finite.optional(),
+    headingMode: z.enum(['constant', 'linear', 'tangent']).default('constant'), endHeading: finite.optional(), markers,
   }),
-  point.extend({ type: z.literal('spline'), startTangent: finite, endTangent: finite }),
+  point.extend({ type: z.literal('spline'), startTangent: finite, endTangent: finite, markers }),
   z.object({ type: z.literal('turn'), angle: finite }).strict(),
   z.object({ type: z.literal('wait'), seconds: finite }).strict(),
   deviceStep,
@@ -169,3 +171,4 @@ export type Calibration = Project['calibration']
 export type PedroCalibration = z.infer<typeof pedroCalibration>
 export type Device = z.infer<typeof device>
 export type DeviceStep = z.infer<typeof deviceStep>
+export type PathMarker = z.infer<typeof pathMarker>

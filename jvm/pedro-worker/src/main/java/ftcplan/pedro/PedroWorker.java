@@ -17,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
+import java.util.Comparator;
+import java.util.Objects;
 
 /** Actual Pedro geometry with explicitly estimated, non-follower playback timing. */
 public final class PedroWorker {
@@ -32,6 +34,31 @@ public final class PedroWorker {
         Point[] controls;
         double angle, seconds;
         Double value;
+        Integer stepIndex;
+        Marker[] markers;
+    }
+    static final class Marker {
+        String id, deviceId, command;
+        double progress;
+        Double value;
+    }
+    static final class Move {
+        int stepIndex;
+        Path path;
+        Marker[] markers;
+        double[] markerParameters;
+        Move(int stepIndex, Path path, Marker[] markers) {
+            this.stepIndex = stepIndex; this.path = path; this.markers = markers == null ? new Marker[0] : markers;
+        }
+    }
+    static final class PathPoint {
+        double progress, x, y;
+        PathPoint(double progress, double x, double y) { this.progress = progress; this.x = x; this.y = y; }
+    }
+    static final class MotionPath {
+        int stepIndex;
+        List<PathPoint> samples = new ArrayList<>();
+        MotionPath(int stepIndex) { this.stepIndex = stepIndex; }
     }
     static final class Motion { Point start; Constraints constraints; Operation[] operations; }
     static final class Request { String backend, projectRevision, configurationRevision; Motion motion; }
@@ -52,6 +79,8 @@ public final class PedroWorker {
         double time;
         String deviceId, command;
         Double value;
+        String markerId;
+        Integer stepIndex;
         DeviceEvent(double time, String deviceId, String command, Double value) {
             if (deviceId == null || deviceId.trim().isEmpty()) throw new IllegalArgumentException("Missing device ID");
             if (command == null || !List.of("power", "velocity", "position", "stop").contains(command)) throw new IllegalArgumentException("Unsupported device command");
@@ -68,13 +97,16 @@ public final class PedroWorker {
         List<Phase> phases = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         List<DeviceEvent> deviceEvents = new ArrayList<>();
+        List<MotionPath> motionPaths = new ArrayList<>();
     }
     static final class Segment {
         int kind;
         double value;
         Path path;
         DeviceEvent device;
+        List<Move> moves;
         Segment(Path path) { this.path = path; }
+        Segment(Path path, List<Move> moves) { this.path = path; this.moves = new ArrayList<>(moves); }
         Segment(int kind, double value) { this.kind = kind; this.value = value; }
         Segment(DeviceEvent device) { this.kind = 3; this.device = device; }
     }
@@ -115,21 +147,23 @@ public final class PedroWorker {
         }
     }
 
-    private static void flush(List<Segment> segments, List<Path> moves) {
+    private static void flush(List<Segment> segments, List<Move> moves) {
         if (moves.isEmpty()) return;
-        segments.add(new Segment(new CompoundPath(moves.toArray(new Path[0]))));
+        segments.add(new Segment(new CompoundPath(moves.stream().map(move -> move.path).toArray(Path[]::new)), moves));
         moves.clear();
     }
 
     private static List<Segment> build(Motion motion) {
         List<Segment> segments = new ArrayList<>();
-        List<Path> moves = new ArrayList<>();
+        List<Move> moves = new ArrayList<>();
         if (motion.operations == null || motion.operations.length > 10_000) {
             throw new IllegalArgumentException("A route must contain at most 10000 operations");
         }
-        for (Operation operation : motion.operations) {
+        for (int operationIndex = 0; operationIndex < motion.operations.length; operationIndex++) {
+            Operation operation = motion.operations[operationIndex];
             switch (operation.type) {
-                case "line": case "bezier": moves.add(path(operation)); break;
+                case "line": case "bezier":
+                    moves.add(new Move(operation.stepIndex == null ? operationIndex : operation.stepIndex, path(operation), operation.markers)); break;
                 case "turn":
                     flush(segments, moves);
                     finite(operation.angle, "Turn angle");
@@ -185,7 +219,31 @@ public final class PedroWorker {
         result.samples.add(sample);
     }
 
-    private static void samplePath(Result result, Path path, Constraints constraints) {
+    private static double parameterAt(double[] distance, double progress) {
+        if (progress <= 0) return 0;
+        if (progress >= 1) return 1;
+        double target = progress * distance[POINTS_PER_CURVE];
+        for (int i = 1; i <= POINTS_PER_CURVE; i++) {
+            if (distance[i] >= target) {
+                double span = distance[i] - distance[i - 1];
+                return (i - 1 + (span == 0 ? 0 : (target - distance[i - 1]) / span)) / POINTS_PER_CURVE;
+            }
+        }
+        return 1;
+    }
+
+    private static double timeAt(List<Double> parameters, List<Double> times, double parameter) {
+        for (int i = 1; i < parameters.size(); i++) {
+            if (parameters.get(i) >= parameter) {
+                double fraction = (parameter - parameters.get(i - 1)) / (parameters.get(i) - parameters.get(i - 1));
+                return times.get(i - 1) + fraction * (times.get(i) - times.get(i - 1));
+            }
+        }
+        return times.get(times.size() - 1);
+    }
+
+    private static void samplePath(Result result, Segment routeSegment, Constraints constraints) {
+        Path path = routeSegment.path;
         double initialLength = result.pathLength;
         Pose initial = path.get(0.0);
         Sample before = last(result);
@@ -206,7 +264,9 @@ public final class PedroWorker {
             }
         }
         Vector2D previousTangent = null;
-        for (double parameter : parameters(path)) {
+        List<Double> parameters = new ArrayList<>(parameters(path));
+        List<Double> times = new ArrayList<>();
+        for (double parameter : parameters) {
             Pose point = path.get(parameter);
             Sample previous = last(result);
             double distance = Math.hypot(point.x() - previous.x, point.y() - previous.y);
@@ -221,10 +281,39 @@ public final class PedroWorker {
                 warn(result, "The route contains a sharp tangent change. Align neighboring control handles for smoother travel.");
             }
             previousTangent = tangent;
+            times.add(last(result).time);
         }
         double sampledLength = result.pathLength - initialLength;
         if (Math.abs(path.curve.length() - sampledLength) > Math.max(0.1, sampledLength * 0.01)) {
             warn(result, "Pedro's internal arc-length estimate differs from dense geometric sampling for this curve. Playback timing is approximate; check robot braking and heading progression carefully or split this curve.");
+        }
+        double startParameter = 0;
+        for (Move move : routeSegment.moves) {
+            MotionPath motionPath = new MotionPath(move.stepIndex);
+            double[] distance = new double[POINTS_PER_CURVE + 1];
+            Vector2D previous = move.path.curve.get(0);
+            motionPath.samples.add(new PathPoint(0, previous.x(), previous.y()));
+            for (int i = 1; i <= POINTS_PER_CURVE; i++) {
+                Vector2D point = move.path.curve.get((double) i / POINTS_PER_CURVE);
+                distance[i] = distance[i - 1] + Math.hypot(point.x() - previous.x(), point.y() - previous.y());
+                motionPath.samples.add(new PathPoint(distance[i], point.x(), point.y()));
+                previous = point;
+            }
+            if (distance[POINTS_PER_CURVE] <= 0) throw new IllegalArgumentException("Moving path must have positive geometric length");
+            for (PathPoint point : motionPath.samples) point.progress /= distance[POINTS_PER_CURVE];
+            result.motionPaths.add(motionPath);
+            double fraction = move.path.curve.length() / path.curve.length();
+            for (int i = 0; i < move.markers.length; i++) {
+                Marker marker = move.markers[i];
+                if (marker.id == null || marker.id.trim().isEmpty() || !Double.isFinite(marker.progress)
+                        || marker.progress < 0 || marker.progress > 1) throw new IllegalArgumentException("Invalid path marker ID or progress");
+                double localParameter = move.markerParameters == null ? parameterAt(distance, marker.progress) : move.markerParameters[i];
+                double time = timeAt(parameters, times, Math.min(1, startParameter + fraction * localParameter));
+                DeviceEvent event = new DeviceEvent(time, marker.deviceId, marker.command, marker.value);
+                event.markerId = marker.id; event.stepIndex = move.stepIndex;
+                result.deviceEvents.add(event);
+            }
+            startParameter += fraction;
         }
     }
 
@@ -244,7 +333,7 @@ public final class PedroWorker {
             Sample initial = last(result);
             double startTime = initial.time;
             if (segment.kind == 0) {
-                samplePath(result, segment.path, constraints);
+                samplePath(result, segment, constraints);
             } else if (segment.kind == 1) {
                 double duration = Math.abs(segment.value) / constraints.maxAngVel;
                 finite(duration, "Turn duration");
@@ -261,6 +350,8 @@ public final class PedroWorker {
             result.phases.add(new Phase(segment.kind == 0 ? "trajectory" : segment.kind == 1 ? "turn" : segment.kind == 2 ? "wait" : "device", startTime, last(result).time));
         }
         result.duration = last(result).time;
+        // List.sort is stable: ties retain routine order and each marker's authored order.
+        result.deviceEvents.sort(Comparator.comparingDouble(event -> event.time));
         return result;
     }
 
@@ -273,6 +364,9 @@ public final class PedroWorker {
             throw new IllegalStateException("Generated route starting pose differs from the resolved motion");
         }
         Path[] paths = (Path[]) route.getMethod("paths").invoke(null);
+        int[][] steps = (int[][]) route.getMethod("stepIndices").invoke(null);
+        Object[][] markers = (Object[][]) route.getMethod("markers").invoke(null);
+        if (steps.length != paths.length || markers.length != paths.length) throw new IllegalStateException("Generated path metadata differs in length");
         int[] kinds = (int[]) route.getMethod("kinds").invoke(null);
         double[] values = (double[]) route.getMethod("values").invoke(null);
         if (kinds.length != values.length) throw new IllegalStateException("Generated route arrays differ in length");
@@ -286,13 +380,83 @@ public final class PedroWorker {
         List<Segment> plan = new ArrayList<>();
         int nextPath = 0;
         for (int i = 0; i < kinds.length; i++) {
-            if (kinds[i] == 0) plan.add(new Segment(paths[nextPath++]));
+            if (kinds[i] == 0) {
+                Path path = paths[nextPath];
+                List<Piecewise.Segment<Path>> children = ((CompoundPath) path).segments();
+                if (steps[nextPath].length != children.size()) throw new IllegalStateException("Generated move metadata differs in length");
+                List<Move> moves = new ArrayList<>();
+                for (int child = 0; child < children.size(); child++) {
+                    List<Marker> moveMarkers = new ArrayList<>();
+                    for (Object generated : markers[nextPath]) {
+                        Class<?> type = generated.getClass();
+                        int segmentIndex = type.getField("segmentIndex").getInt(generated);
+                        if (segmentIndex < 0 || segmentIndex >= children.size()) throw new IllegalStateException("Generated marker segment is invalid");
+                        if (segmentIndex != child) continue;
+                        if (type.getField("stepIndex").getInt(generated) != steps[nextPath][child]) throw new IllegalStateException("Generated marker step differs from its move");
+                        Marker marker = new Marker();
+                        marker.id = (String) type.getField("id").get(generated);
+                        marker.deviceId = (String) type.getField("deviceId").get(generated);
+                        marker.command = (String) type.getField("command").get(generated);
+                        marker.progress = type.getField("progress").getDouble(generated);
+                        marker.value = type.getField("value").getDouble(generated);
+                        moveMarkers.add(marker);
+                    }
+                    Move move = new Move(steps[nextPath][child], children.get(child).value(), moveMarkers.toArray(new Marker[0]));
+                    move.markerParameters = new double[move.markers.length];
+                    for (int marker = 0; marker < move.markers.length; marker++) {
+                        move.markerParameters[marker] = (Double) route.getMethod("markerParameter", Curve.class, double.class)
+                                .invoke(null, move.path.curve, move.markers[marker].progress);
+                    }
+                    moves.add(move);
+                }
+                verifyCursor(path, markers[nextPath], moves);
+                plan.add(new Segment(path, moves)); nextPath++;
+            }
             else if (kinds[i] == 1 || kinds[i] == 2) plan.add(new Segment(kinds[i], values[i]));
             else if (kinds[i] == 3) plan.add(new Segment(new DeviceEvent(0, deviceIds[i], commands[i], values[i])));
             else throw new IllegalStateException("Unknown generated route step");
         }
         if (nextPath != paths.length) throw new IllegalStateException("Unused generated path");
         return plan;
+    }
+
+    /** Execute the exported one-shot dispatcher at real curve parameters, including repeats
+     * and backwards localization jitter, so schedule parity covers runtime behavior too. */
+    private static void verifyCursor(Path path, Object[] generatedMarkers, List<Move> moves) throws ReflectiveOperationException {
+        Class<?> cursorType = Class.forName("org.firstinspires.ftc.teamcode.ftcplan.PlannedPedroRoute$MarkerCursor");
+        Object cursor = cursorType.getConstructor(Path.class, generatedMarkers.getClass()).newInstance(path, generatedMarkers);
+        java.lang.reflect.Method advance = cursorType.getMethod("advance", int.class, double.class,
+                java.util.function.BooleanSupplier.class, java.util.function.Consumer.class);
+        List<Object> fired = new ArrayList<>();
+        java.util.function.Consumer<Object> sink = fired::add;
+        java.util.function.BooleanSupplier running = () -> true;
+        int expectedCount = 0;
+        for (int segment = 0; segment < moves.size(); segment++) {
+            Move move = moves.get(segment);
+            double[] distance = new double[POINTS_PER_CURVE + 1];
+            Vector2D previous = move.path.curve.get(0);
+            for (int i = 1; i <= POINTS_PER_CURVE; i++) {
+                Vector2D point = move.path.curve.get((double) i / POINTS_PER_CURVE);
+                distance[i] = distance[i - 1] + Math.hypot(point.x() - previous.x(), point.y() - previous.y()); previous = point;
+            }
+            int before = expectedCount;
+            for (int i = 0; i <= POINTS_PER_CURVE; i++) {
+                double parameter = (double) i / POINTS_PER_CURVE;
+                expectedCount = before;
+                for (Marker marker : move.markers) if (parameterAt(distance, marker.progress) <= parameter) expectedCount++;
+                advance.invoke(cursor, segment, parameter, running, sink);
+                advance.invoke(cursor, segment, Math.max(0, parameter - 0.001), running, sink);
+                if (fired.size() != expectedCount) throw new IllegalStateException("Generated marker callback timing or exactly-once behavior differs");
+            }
+        }
+        if (fired.size() != generatedMarkers.length) throw new IllegalStateException("Generated marker callbacks are missing");
+        for (int i = 0; i < fired.size(); i++) if (fired.get(i) != generatedMarkers[i]) throw new IllegalStateException("Generated marker callback order differs");
+        Object stopped = cursorType.getConstructor(Path.class, generatedMarkers.getClass()).newInstance(path, generatedMarkers);
+        List<Object> afterStop = new ArrayList<>();
+        java.util.function.Consumer<Object> stoppedSink = afterStop::add;
+        advance.invoke(stopped, moves.size(), 1.0, (java.util.function.BooleanSupplier) () -> false, stoppedSink);
+        advance.invoke(stopped, moves.size(), 1.0, running, stoppedSink);
+        if (!afterStop.isEmpty()) throw new IllegalStateException("Generated marker fired after Stop");
     }
 
     static final class Parity {
@@ -317,8 +481,18 @@ public final class PedroWorker {
         for (int i = 0; i < expected.deviceEvents.size(); i++) {
             DeviceEvent a = expected.deviceEvents.get(i), b = actual.deviceEvents.get(i);
             if (!a.deviceId.equals(b.deviceId) || !a.command.equals(b.command) || Math.abs(a.time - b.time) > 1e-8
+                    || !Objects.equals(a.markerId, b.markerId) || !Objects.equals(a.stepIndex, b.stepIndex)
                     || (a.value == null ? b.value != null : b.value == null || Math.abs(a.value - b.value) > 1e-8)) {
                 throw new IllegalStateException("Generated route differs in device action order, value, or timing");
+            }
+        }
+        if (expected.motionPaths.size() != actual.motionPaths.size()) throw new IllegalStateException("Generated move geometry count differs");
+        for (int i = 0; i < expected.motionPaths.size(); i++) {
+            MotionPath a = expected.motionPaths.get(i), b = actual.motionPaths.get(i);
+            if (a.stepIndex != b.stepIndex || a.samples.size() != b.samples.size()) throw new IllegalStateException("Generated move geometry metadata differs");
+            for (int j = 0; j < a.samples.size(); j++) {
+                PathPoint p = a.samples.get(j), q = b.samples.get(j);
+                if (Math.abs(p.progress - q.progress) > 1e-8 || Math.hypot(p.x - q.x, p.y - q.y) > 1e-8) throw new IllegalStateException("Generated move arc-length geometry differs");
             }
         }
         Parity parity = new Parity();

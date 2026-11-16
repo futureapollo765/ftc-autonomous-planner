@@ -37,9 +37,9 @@ test('resolving a route preserves the independent body heading, line tangent and
   assert.deepEqual(request.motion.units, { distance: 'inches', angle: 'radians', time: 'seconds' });
   assert.deepEqual(request.motion.start, project.routine.start);
   assert.deepEqual(request.motion.operations, [
-    { type: 'line', x: -12, y: 12, tangent: 3 * Math.PI / 4 },
+    { type: 'line', x: -12, y: 12, tangent: 3 * Math.PI / 4, stepIndex: 0 },
     { type: 'turn', angle: 3 * Math.PI },
-    { type: 'line', x: -24, y: 12, tangent: Math.PI },
+    { type: 'line', x: -24, y: 12, tangent: Math.PI, stepIndex: 2 },
     { type: 'wait', seconds: 0.25 },
   ]);
   assert.equal(request.motion.constraints.effectiveTrackWidth, project.calibration.effectiveTrackWidth);

@@ -10,8 +10,8 @@ export function deviceActionSummary(step: DeviceStep): string {
     : step.command === 'velocity' ? `${value} RPM` : `Position ${value}`;
 }
 
-export function DeviceActionEditor({project,step,onChange}: {
-  project:Project; step:DeviceStep; onChange:(step:DeviceStep)=>void;
+export function DeviceActionEditor({project,step,onChange,trigger='step'}: {
+  project:Project; step:DeviceStep; onChange:(step:DeviceStep)=>void; trigger?:'step'|'path';
 }) {
   const devices = project.robot.devices ?? [];
   const device = devices.find(device => device.id === step.deviceId);
@@ -48,8 +48,10 @@ export function DeviceActionEditor({project,step,onChange}: {
           else onChange({...step,value});
         }}/></label>}
     </div>
-    <p className="muted">Runs after the preceding motion step finishes. The setting stays active during later moves and waits until another command or route completion. Device actions separate continuous path sections.</p>
-    {step.command === 'velocity' && <p className="muted">Speed is commanded immediately. Add a Wait for spin-up; the preview does not measure whether the flywheel has reached its target.</p>}
+    <p className="muted">{trigger==='path'
+      ? 'Runs once as the robot passes this position, without interrupting the path. The setting stays active until another command or route completion.'
+      : 'Runs after the preceding motion step finishes. The setting stays active during later moves and waits until another command or route completion. Sequence actions separate continuous path sections.'}</p>
+    {step.command === 'velocity' && <p className="muted">{trigger==='path'?'Place this marker earlier to allow spin-up while driving.':'Add a Wait for spin-up.'} The preview does not measure whether the flywheel has reached its target.</p>}
     {device?.kind === 'servo' && <p className="muted">Servo commands do not wait for movement. {device.stopPosition===null?'At completion, the servo holds its last commanded position.':`At completion, the servo is commanded to ${device.stopPosition}.`}</p>}
   </div>;
 }

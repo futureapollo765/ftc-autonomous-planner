@@ -45,7 +45,11 @@ its incoming C2 and the following curve's outgoing C1 by the same amount.
   robot heading should agree with that tangent to avoid a heading jump.
 
 Consecutive lines and curves export together as one `CompoundPath`, with
-Foresight path skipping enabled. A turn, wait or device action separates those path blocks.
+Foresight path skipping enabled. A turn, wait or standalone device step separates
+those path blocks. Device-action markers attached to moves leave the compound
+path intact and change outputs once while the follower continues. They use
+local geometric distance fractions and the follower's actual segment/curve
+progress; see [marker placement and runtime semantics](devices.md#place-actions-along-a-path).
 **Smooth join** aligns the selected curve's starting tangent with the previous
 move's ending tangent, preserving the selected handle's length. At the first
 curve it uses the starting heading. It supplies tangent-direction continuity;

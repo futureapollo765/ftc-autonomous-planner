@@ -9,7 +9,8 @@ cubic Bezier curves with draggable control points, join moves into a continuous
 path, and configure tracking wheels with automatic offset compensation. Existing
 Road Runner projects remain supported through the motion-library selector.
 The robot inspector also configures intakes, flywheels and generic motor/servo
-devices visually, with route actions included in both Java exporters.
+devices visually. Place and drag device-action diamonds along the path to run
+mechanisms while driving, with matching preview and both Java exporters.
 
 The versioned project file is authoritative. The editor, preview worker and Java
 export use the same resolved route. Example hardware and tuning values are
@@ -65,11 +66,14 @@ Set `JAVA_HOME` if the default Java is unsuitable. The bridge binds to loopback.
    names still need to be configured in the Robot Controller.
 6. Add lines, relative turns and waits as needed. Lines hold heading. Turns keep
    their signed angle, including full revolutions. Adjacent Pedro moves export
-   as one `CompoundPath`; turns, waits and device actions end that path block.
-   **+ Device action** inserts after the selected step, or at the start. Set
-   motor power, flywheel RPM or servo position, and use **Move earlier/later**
-   to order the sequence. Commands remain active during later moves and waits.
-   Add a Wait for spin-up and a Stop action when the output should end.
+   as one `CompoundPath`; turns, waits and standalone device steps end that block.
+   Choose **Place device action** above the field and click a path. Set motor
+   power, flywheel RPM or servo position, then drag the purple diamond to where
+   it should run. **Position along move (%)** provides precise distance-based
+   placement. Markers keep the path continuous. Commands remain active until
+   changed or stopped. **+ Device action** still inserts a standalone step;
+   **Place on path instead** converts one into a marker. Start a flywheel early
+   enough to spin up before feeding; preview does not measure readiness.
 7. Play or scrub the preview. Pedro samples come from the real Pedro curve
    library, but its **playback timing is estimated**: the desktop preview is not
    a simulation of the feedback follower. Road Runner retains its trajectory

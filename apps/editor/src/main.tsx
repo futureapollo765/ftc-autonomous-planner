@@ -29,6 +29,7 @@ import { moveRoutePoint, smoothBezierJoin } from "../../../packages/geometry/cur
 import { RobotInspector } from "./RobotInspector.tsx";
 import { Field } from "./Field.tsx";
 import { defaultDeviceCommand } from "../../../packages/project/devices.ts";
+import { createPathMarker, movePathMarker, pathMarkers, updatePathMarkerCommand } from "../../../packages/project/markers.ts";
 import { DeviceActionEditor, deviceActionSummary } from "./DeviceActionEditor.tsx";
 import { DevicePreview } from "./DevicePreview.tsx";
 import "./style.css";
@@ -83,6 +84,10 @@ function App() {
   const previewLabel = isPedro ? "Pedro path preview" : "Road Runner trajectory preview";
   const [tab, setTab] = useState<"route" | "robot">("route");
   const [selected, setSelected] = useState(-1);
+  const [selectedMarkerId,setSelectedMarkerId]=useState<string>();
+  const selectedMarker=pathMarkers(project).find(({marker})=>marker.id===selectedMarkerId);
+  const [placingMarker,setPlacingMarker]=useState(false);
+  const [placingActionIndex,setPlacingActionIndex]=useState<number>();
   const [result, setResult] = useState<CompilationResult>();
   const [status, setStatus] = useState("Compiling motion preview…");
   const [message, setMessage] = useState("");
@@ -103,6 +108,8 @@ function App() {
     poseAt(currentResult?.samples ?? [], time) ?? project.routine.start;
   const change = (mutate: (draft: Project) => void) => {
     setPlaying(false);
+    setPlacingMarker(false);
+    setPlacingActionIndex(undefined);
     setHistory((previous) => {
       const draft = structuredClone(previous.present);
       mutate(draft);
@@ -115,6 +122,9 @@ function App() {
   };
   const replace = (next: Project) => {
     setPlaying(false);
+    setSelectedMarkerId(undefined);
+    setPlacingMarker(false);
+    setPlacingActionIndex(undefined);
     setHistory((previous) => ({
       past: [...previous.past.slice(-99), previous.present],
       present: next,
@@ -125,6 +135,8 @@ function App() {
   };
   const undo = () => {
     setPlaying(false);
+    setPlacingMarker(false);
+    setPlacingActionIndex(undefined);
     setHistory((state) =>
       state.past.length
         ? {
@@ -137,6 +149,8 @@ function App() {
   };
   const redo = () => {
     setPlaying(false);
+    setPlacingMarker(false);
+    setPlacingActionIndex(undefined);
     setHistory((state) =>
       state.future.length
         ? {
@@ -239,6 +253,23 @@ function App() {
   const add = (step: Step) => {
     change((draft) => draft.routine.steps.push(step));
     setSelected(project.routine.steps.length);
+    setSelectedMarkerId(undefined);
+  };
+  const selectStep=(index:number)=>{setSelected(index);setSelectedMarkerId(undefined);};
+  const placeMarker=(stepIndex:number,progress:number)=>{
+    const source=placingActionIndex===undefined ? undefined : project.routine.steps[placingActionIndex];
+    const action=source?.type==='device' ? source : undefined;
+    const device=devices.find(device=>device.id===action?.deviceId) ?? devices.find(device=>device.enabled) ?? devices[0];
+    if(!device)return;
+    const marker=createPathMarker(project,device,progress,action);
+    change(draft=>{
+      const target=draft.routine.steps[stepIndex];
+      if(!target || !('x' in target))return;
+      (target.markers ??= []).push(marker);
+      if(action && placingActionIndex!==undefined)draft.routine.steps.splice(placingActionIndex,1);
+    });
+    setSelected(stepIndex-(action && placingActionIndex!==undefined && placingActionIndex<stepIndex ? 1 : 0));
+    setSelectedMarkerId(marker.id);
   };
   const positionAtEnd = () => {
     let point = { ...project.routine.start };
@@ -399,7 +430,7 @@ function App() {
                   <h2>Starting pose</h2>
                   <button
                     className="text-button"
-                    onClick={() => setSelected(-1)}
+                    onClick={() => selectStep(-1)}
                   >
                     Select
                   </button>
@@ -440,11 +471,11 @@ function App() {
               <section className="section">
                 <h2>Sequence</h2>
                 <div className="step-list">
-                  {project.routine.steps.map((item, index) => (
+                  {project.routine.steps.map((item, index) => (<React.Fragment key={index}>
                     <button
                       key={index}
                       className={`step ${selected === index ? "selected" : ""}`}
-                      onClick={() => setSelected(index)}
+                      onClick={() => selectStep(index)}
                     >
                       <span className="step-symbol">
                         {item.type === "line"
@@ -473,7 +504,14 @@ function App() {
                       </span>
                       <span className="step-index">{index + 1}</span>
                     </button>
-                  ))}
+                    {'x' in item && [...(item.markers ?? [])].sort((a,b)=>a.progress-b.progress).map(marker=><button
+                      key={marker.id} className={`path-marker-step ${selectedMarkerId===marker.id?'selected':''}`}
+                      aria-label={`Path action: ${devices.find(device=>device.id===marker.deviceId)?.label ?? 'Missing device'} at ${Number((marker.progress*100).toFixed(1))}% of move ${index+1}`}
+                      onClick={()=>{setSelected(index);setSelectedMarkerId(marker.id);}}>
+                      <span>◈ {devices.find(device=>device.id===marker.deviceId)?.label ?? 'Missing device'}</span>
+                      <small>{Number((marker.progress*100).toFixed(1))}% · {deviceActionSummary({type:'device',...marker})}</small>
+                    </button>)}
+                  </React.Fragment>))}
                 </div>
                 <div className="add-actions">
                   {isPedro && <button onClick={()=>{
@@ -508,11 +546,33 @@ function App() {
                     const index = Math.min(selected+1, project.routine.steps.length);
                     change(draft=>draft.routine.steps.splice(index,0,defaultDeviceCommand(device)));
                     setSelected(index);
+                    setSelectedMarkerId(undefined);
                   }}>+ Device action</button>
                 </div>
                 <p className="muted">Device actions are inserted after the selected step, or at the start. <button className="text-button" onClick={()=>setTab('robot')}>Configure devices</button></p>
               </section>
-              {step && (
+              {selectedMarker && <section className="section">
+                <div className="section-title"><h2>Device action on path</h2><button onClick={()=>{
+                  change(draft=>{
+                    for(const step of draft.routine.steps)if('x' in step)step.markers=step.markers?.filter(marker=>marker.id!==selectedMarker.marker.id);
+                  });setSelectedMarkerId(undefined);
+                }}>Delete path action</button></div>
+                <div className="fields">
+                  <label className="field">Attached move<select value={selectedMarker.stepIndex} onChange={event=>{
+                    const index=Number(event.target.value);
+                    change(draft=>movePathMarker(draft,selectedMarker.marker.id,index,selectedMarker.marker.progress));setSelected(index);
+                  }}>{project.routine.steps.flatMap((step,index)=>'x' in step ? [<option key={index} value={index}>Move {index+1} · {step.type==='bezier'?'Bezier curve':step.type==='spline'?'Spline':'Straight move'}</option>] : [])}</select></label>
+                  <NumberField label="Position along move (%)" value={selectedMarker.marker.progress*100}
+                    onChange={value=>change(draft=>movePathMarker(draft,selectedMarker.marker.id,selectedMarker.stepIndex,value/100))}/>
+                </div>
+                <p className="muted">Drag the diamond along a path. Position is measured by distance along its attached move and follows curve edits.</p>
+                <DeviceActionEditor key={selectedMarker.marker.id} project={project} step={{type:'device',...selectedMarker.marker}} trigger="path"
+                  onChange={action=>change(draft=>{
+                    const found=pathMarkers(draft).find(({marker})=>marker.id===selectedMarker.marker.id);
+                    if(found)updatePathMarkerCommand(found.marker,action);
+                  })}/>
+              </section>}
+              {step && !selectedMarker && (
                 <section className="section">
                   <div className="section-title">
                     <h2>Edit step {selected + 1}</h2>
@@ -537,6 +597,9 @@ function App() {
                   </div>
                   {step.type==='device' && <DeviceActionEditor key={`${selected}-${step.deviceId}-${step.command}`} project={project} step={step}
                     onChange={next=>change(draft=>{draft.routine.steps[selected]=next;})}/>}
+                  {step.type==='device' && <button disabled={!project.routine.steps.some(item=>'x' in item)} onClick={()=>{
+                    setPlacingActionIndex(selected);setPlacingMarker(true);setAdding(false);
+                  }}>Place on path instead</button>}
                   <div className="fields">
                     {(step.type === "line" || step.type === "spline" || step.type === "bezier") &&
                       (["x", "y"] as const).map((axis) => (
@@ -679,19 +742,28 @@ function App() {
               <h1>Field preview</h1>
               <p className="muted">Centered origin · +X right · +Y up</p>
             </div>
-            <button
+            <div className="field-tools"><button disabled={!devices.length || !project.routine.steps.some(step=>'x' in step)}
+              className={placingMarker?'active':''} onClick={()=>{setPlacingMarker(!placingMarker);setPlacingActionIndex(undefined);setAdding(false);}}>
+              {placingMarker?'Click path to place action':'Place device action'}
+            </button><button
               className={adding ? "active" : ""}
-              onClick={() => setAdding(!adding)}
+              onClick={() => {setAdding(!adding);setPlacingMarker(false);setPlacingActionIndex(undefined);}}
             >
               {adding ? "Click field to place endpoint" : "Place line on field"}
-            </button>
+            </button></div>
           </div>
           <Field
             project={project}
             result={currentResult}
             pose={pose}
-            selected={selected}
-            onSelect={setSelected}
+            selected={selectedMarker?.stepIndex ?? selected}
+            onSelect={selectStep}
+            selectedMarker={selectedMarker ? {stepIndex:selectedMarker.stepIndex,markerId:selectedMarker.marker.id} : undefined}
+            placingMarker={placingMarker}
+            onMarkerSelect={(stepIndex,markerId)=>{setSelected(stepIndex);setSelectedMarkerId(markerId);}}
+            onMarkerPlace={placeMarker}
+            onMarkerMove={(_from,markerId,to,progress)=>{change(draft=>movePathMarker(draft,markerId,to,progress));setSelected(to);setSelectedMarkerId(markerId);}}
+            onMarkerCancel={()=>{setPlacingMarker(false);setPlacingActionIndex(undefined);}}
             adding={adding}
             onAdd={(x, y) => {
               add({

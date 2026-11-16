@@ -98,7 +98,8 @@ export function DeviceInspector({ project, selectedId, onSelect, onChange, placi
     const item = draft.robot.devices?.find(item => item.id === device?.id)
     if (item) mutate(item)
   })
-  const references = device ? project.routine.steps.filter(step => step.type === 'device' && step.deviceId === device.id).length : 0
+  const references = device ? project.routine.steps.reduce((count,step)=>count + (step.type==='device' && step.deviceId===device.id ? 1 : 0)
+    + ('x' in step ? (step.markers ?? []).filter(marker=>marker.deviceId===device.id).length : 0),0) : 0
   const origin = project.robot.geometry.poseOrigin
   return <details open className="device-inspector">
     <summary>Custom devices <span className="robot-status">{devices.length}</span></summary>

@@ -1,7 +1,7 @@
 # Custom devices and mechanism actions
 
 Use **Robot inspector → Custom devices** to configure mechanisms and
-**Autonomous route → + Device action** to operate them. Supported devices do
+**Place device action** above the field to operate them while driving. Supported devices do
 not require edits to Java source: configuration and route commands are saved in
 the project and included in either Pedro or Road Runner exports. The devices
 still need matching names and hardware types in the Robot Controller's robot
@@ -64,7 +64,37 @@ these values are not physical degrees. **Use stop position** optionally selects
 a position to command on a Stop action or after the route ends. If unset, the
 servo holds its last commanded position. No position is commanded before Start.
 
-## Add actions to the route
+## Place actions along a path
+
+1. Choose **Place device action** above the field, then click the desired point
+   on a line or curve. A purple diamond marks the new action; choose its device,
+   command and target in **Device action on path**.
+2. Drag the diamond along the path, including onto another move. Its short stem
+   points to the trigger position; the handle sits above it so endpoints remain
+   editable. Actions at the same point stack separately.
+3. Use **Attached move** and **Position along move (%)** for precise placement.
+   The percentage measures distance along that individual move: 0% is its start,
+   100% its end. It is not a percentage of elapsed time or a Bezier parameter.
+   After selecting an action and focusing the field, arrow keys adjust it by
+   1%, Shift+arrow by 5%, and Home/End select 0%/100%. Escape cancels placement
+   or an unfinished drag.
+
+The action stays attached when the curve changes or its step is reordered.
+Dragging commits once on release, so one Undo restores the previous position.
+Select actions from the sequence list or their diamonds; **Delete path action**
+removes the selected marker. Saving and reopening preserves each marker.
+If preview is unavailable, the editor shows an approximate curve for placement
+and labels it; a fresh preview uses the backend's actual geometry.
+
+Path actions run once without adding a stop, wait or new motion block. For
+example, place intake power near a collection path's start, flywheel RPM earlier
+on the approach to a shooting location, and intake Stop at the collection end.
+Outputs latch until another command or route cleanup. Same-position actions
+retain their saved order. At a join, the preceding move's 100% actions run
+before the following move's 0% actions. Commands do not wait for measured motor
+speed or servo travel; allow measured spin-up time before feeding.
+
+## Standalone actions and waits
 
 Select the preceding step, then choose **+ Device action**. With no selected
 step, the action is inserted at the beginning. Choose the device, command and
@@ -76,10 +106,11 @@ step finishes, the runtime applies the command and continues. Completion follows
 the selected backend's rules; a Road Runner timed trajectory can finish with
 physical tracking error. The setting
 remains active during later driving, turns and waits until another command for
-that device or route cleanup. Device actions end the current moving path block
-in both backends. Putting a command between two moves therefore introduces a
-stop boundary; it is not a displacement marker that fires while the robot
-crosses a point.
+that device or route cleanup. Standalone steps end the current moving path
+block in both backends. To run an existing standalone action during driving,
+select it, choose **Place on path instead**, and click its trigger position.
+This preserves its device and command, attaches a new marker, and removes the
+standalone step in one undoable edit.
 
 For a flywheel, insert **Set speed**, then a **Wait** for the intended spin-up
 interval before feeding. For an intake, set power before a collection move and
@@ -102,6 +133,21 @@ The editor has no live hardware connection and does not model motor speed,
 servo travel, load, spin-up, mechanism collisions or sensor feedback. Pedro's
 route time remains estimated; mechanism state displays do not make that timing
 a physical simulation.
+
+Pedro markers follow the robot follower's current segment and curve progress,
+polled after each successful update. Distance fractions are converted using
+256 sampled intervals of the real Pedro curve. Foresight may skip ahead to
+the next segment to maintain momentum; remaining actions on the previous
+segment run at that transition. A final endpoint action follows Pedro's
+completion rules. Position-sensitive actions should allow for tracking error
+and path skipping and be checked on the robot.
+
+Road Runner uses native `afterDisp` actions alongside its continuous trajectory.
+The offset uses each move's real Road Runner arc length. Its trigger follows
+commanded trajectory displacement and timing, rather than measured arrival at
+a field point. Both backends dispatch each marker once and preserve boundary
+ordering. Stop, interruption or command failure prevents subsequent output
+commands; Pedro also stops marker dispatch on motion timeout.
 
 Both backends include the same generated `PlannedDevices.java` when at least
 one device is enabled:

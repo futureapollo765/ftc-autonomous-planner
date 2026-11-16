@@ -6,6 +6,7 @@ export function createDevice(project: Project, preset: DevicePreset): Device {
   const ids = new Set([
     ...(project.robot.devices ?? []).map(device => device.id),
     ...project.routine.steps.flatMap(step => step.type === 'device' ? [step.deviceId] : []),
+    ...project.routine.steps.flatMap(step => 'x' in step ? (step.markers ?? []).map(marker=>marker.deviceId) : []),
   ]);
   let index = 1;
   while (ids.has(`device-${index}`)) index++;
@@ -63,9 +64,20 @@ export function validateDevices(project: Project): Issue[] {
       }
     }
   }
-  for (const [index, step] of project.routine.steps.entries()) {
-    if (step.type !== 'device') continue;
-    const path = `routine.steps.${index}`;
+  const actions:{step:DeviceStep;path:string}[]=[];
+  const markerIds=new Set<string>();
+  for(const [index,step] of project.routine.steps.entries()){
+    if(step.type==='device')actions.push({step,path:`routine.steps.${index}`});
+    if('x' in step)for(const [markerIndex,marker] of (step.markers ?? []).entries()){
+      const path=`routine.steps.${index}.markers.${markerIndex}`;
+      if(!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(marker.id) || markerIds.has(marker.id))add(`${path}.id`,'Use a unique stable path-action identifier.');
+      markerIds.add(marker.id);
+      if(marker.progress<0 || marker.progress>1)add(`${path}.progress`,'Place the action between 0% and 100% of its move.');
+      const {id:_,progress:__,...command}=marker;
+      actions.push({step:{type:'device',...command},path});
+    }
+  }
+  for (const {step,path} of actions) {
     const device = devices.find(device => device.id === step.deviceId);
     if (!device) { add(`${path}.deviceId`, 'Choose an existing device; the referenced device was removed or is missing.'); continue; }
     if (!device.enabled) add(`${path}.deviceId`, `Enable and configure ${device.label} before using it in the route.`);

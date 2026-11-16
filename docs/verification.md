@@ -49,3 +49,15 @@ Verified November 16, 2026. Custom devices now include power and velocity motors
 - A scan of publishable source files found no credentials or local personal/device identifiers. Browser traces and other generated artifacts remain ignored.
 
 This verifies configuration, scheduling, code generation and software lifecycle behavior. Mechanism dynamics, measured flywheel readiness, servo travel, motor polarity and physical clearances still require robot checks. The UI shows planned commands, not hardware feedback; this version does not add homing, sensor interlocks or custom hardware protocols.
+
+## Device actions along moving paths
+
+Verified November 16, 2026. Users can place, drag and edit device actions on individual moves without adding a motion boundary. Existing standalone actions can be converted visually in one undoable edit.
+
+- All **80 automated tests** passed. Markers leave samples, motion phases, path geometry and duration unchanged in both backends. Coverage includes per-move arc distance, joined splines, direction changes, crossing paths, equal-position order, endpoint actions before subsequent commands, stable IDs, validation, persistence and calibration independence.
+- Generated Java parity checks marker identity, value, order and scheduling against the real libraries. Deliberately altered callbacks or thresholds are rejected. Compiled runtime checks cover exact-once dispatch, progress jitter, segment jumps, Stop and command failures. Pedro also rejects nonfinite follower progress; a real Follower/Foresight regression confirms the final 100% action runs before the completed tracker clears.
+- All **15 Chrome scenarios** passed. New coverage includes click placement, dragging between moves, one-step undo, keyboard positioning, coincident markers, endpoint editing, offline curve edits, cancellation, converting a standalone action, save/reopen and real Pedro playback. The command state changes while pose continues advancing within a single trajectory. New controls and stacked markers were checked at 320 and 768 pixels, with screenshots inspected.
+- TypeScript and the production build passed. Marker-containing exports compiled in the actual FTC SDK 11.0.0 Android fixtures: **seven Pedro classes** against Pedro 3.0.2 and **six Road Runner classes** against Road Runner 1.0.1. Exported integration guides explain each backend's trigger semantics.
+- The publishable source scan found no credentials or local personal/device identifiers. Generated exports and browser artifacts remain ignored.
+
+Pedro triggers follow feedback progress, including native momentum-preserving segment skipping. Road Runner triggers follow commanded trajectory displacement. Preview and software verification do not establish exact physical trigger location, mechanism readiness or robot clearance; confirm those on the robot.

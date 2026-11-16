@@ -7,6 +7,10 @@ import com.acmerobotics.roadrunner.MecanumKinematics;
 import com.acmerobotics.roadrunner.MinVelConstraint;
 import com.acmerobotics.roadrunner.NullAction;
 import com.acmerobotics.roadrunner.Pose2d;
+import com.acmerobotics.roadrunner.ParallelAction;
+import com.acmerobotics.roadrunner.PositionPathSeqBuilder;
+import com.acmerobotics.roadrunner.CompositePositionPath;
+import com.acmerobotics.roadrunner.Arclength;
 import com.acmerobotics.roadrunner.ProfileAccelConstraint;
 import com.acmerobotics.roadrunner.ProfileParams;
 import com.acmerobotics.roadrunner.Rotation2d;
@@ -28,6 +32,8 @@ import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Comparator;
+import java.util.Objects;
 
 public final class RouteWorker {
     private static final Gson JSON = new GsonBuilder().setStrictness(Strictness.STRICT).create();
@@ -53,22 +59,27 @@ public final class RouteWorker {
                                Double lateralMultiplier) {}
 
     private record Operation(String type, Double x, Double y, Double tangent, Double startTangent,
-                             Double endTangent, Double angle, Double seconds, String deviceId, String command, Double value) {
+                             Double endTangent, Double angle, Double seconds, String deviceId, String command, Double value, Integer stepIndex, List<Marker> markers) {
         Vector2d position() {
             return new Vector2d(finite(x, "target x"), finite(y, "target y"));
         }
     }
 
+    private record Marker(String id, Double progress, String deviceId, String command, Double value) {}
+    private record PathSample(double progress, double x, double y) {}
+    private record MotionPath(int stepIndex, List<PathSample> samples) {}
+
     private record Sample(double time, double x, double y, double heading) {}
     private record Phase(String type, double startTime, double endTime) {}
-    private record DeviceEvent(double time, String deviceId, String command, Double value) {}
+    private record DeviceEvent(double time, String deviceId, String command, Double value, String markerId, Integer stepIndex) {}
 
     private record Preview(String projectRevision, String configurationRevision, double duration,
-                           List<Sample> samples, List<Phase> phases, List<DeviceEvent> deviceEvents) {}
+                           List<Sample> samples, List<Phase> phases, List<DeviceEvent> deviceEvents, List<MotionPath> motionPaths) {}
 
     private record Parity(int samples, int phases, int deviceEvents, double duration, double maximumTimeError,
                           double maximumPositionError, double maximumHeadingError) {}
     private record Generated(Action action, List<Device> callbacks) {}
+    private record Scheduled(double time, Action action) {}
 
     /**
      * The factories preserve Road Runner's profiles in the action tree. The worker samples those
@@ -141,7 +152,8 @@ public final class RouteWorker {
         }
     }
 
-    private record Device(String deviceId, String command, Double value) implements ProfileAction {
+    private record Device(String deviceId, String command, Double value, String markerId, Integer stepIndex, Integer order) implements ProfileAction {
+        Device(String deviceId, String command, Double value) { this(deviceId, command, value, null, null, null); }
         Device {
             if (deviceId == null || deviceId.trim().isEmpty()) throw new IllegalArgumentException("Missing device ID");
             if (command == null || !List.of("power", "velocity", "position", "stop").contains(command)) throw new IllegalArgumentException("Unsupported device command");
@@ -168,7 +180,7 @@ public final class RouteWorker {
             }
             Motion motion = request.motion;
             Pose2d start = motion.start.toRoadRunner();
-            Action action = appendOperations(builder(start, motion.constraints), motion.operations).build();
+            Action action = appendOperations(builder(start, motion.constraints), motion.operations, start).build();
             Preview preview = sample(request, start, action);
             if (args.length == 0) {
                 System.out.println(JSON.toJson(preview));
@@ -204,12 +216,29 @@ public final class RouteWorker {
     }
 
     private static TrajectoryActionBuilder appendOperations(TrajectoryActionBuilder builder,
-                                                              List<Operation> operations) {
+                                                              List<Operation> operations, Pose2d start) {
+        Vector2d previous = start.position;
+        int commandIndex = 0;
         for (int index = 0; index < operations.size(); index++) {
             Operation operation = operations.get(index);
             try {
                 if (operation == null || operation.type == null) {
                     throw new IllegalArgumentException("Operation type is required");
+                }
+                if (operation.type.equals("line") || operation.type.equals("spline")) {
+                    CompositePositionPath<Arclength> path = movePath(previous, operation);
+                    if (operation.markers != null) {
+                        List<Marker> markers = new ArrayList<>(operation.markers);
+                        markers.sort(Comparator.comparingDouble(marker -> finite(marker.progress, "marker progress")));
+                        for (Marker marker : markers) {
+                            double progress = finite(marker.progress, "marker progress");
+                            if (progress < 0 || progress > 1 || marker.id == null || marker.id.isBlank()) throw new IllegalArgumentException("Invalid path marker");
+                            builder = builder.afterDisp(path.length() * progress,
+                                    new Device(marker.deviceId, marker.command, marker.value, marker.id,
+                                            operation.stepIndex == null ? index : operation.stepIndex, commandIndex++));
+                        }
+                    }
+                    previous = operation.position();
                 }
                 builder = switch (operation.type) {
                     case "line" -> builder.setTangent(finite(operation.tangent, "tangent"))
@@ -218,7 +247,7 @@ public final class RouteWorker {
                             .splineToConstantHeading(operation.position(), finite(operation.endTangent, "endTangent"));
                     case "turn" -> builder.turn(finite(operation.angle, "angle"));
                     case "wait" -> builder.waitSeconds(finite(operation.seconds, "seconds"));
-                    case "device" -> builder.stopAndAdd(new Device(operation.deviceId, operation.command, operation.value));
+                    case "device" -> builder.stopAndAdd(new Device(operation.deviceId, operation.command, operation.value, null, null, commandIndex++));
                     default -> throw new IllegalArgumentException("Unsupported operation type " + operation.type);
                 };
             } catch (IllegalArgumentException exception) {
@@ -234,19 +263,32 @@ public final class RouteWorker {
 
     private static Preview sample(Request request, Pose2d start, Action action, List<Device> callbacks) {
         List<ProfileAction> timeline = new ArrayList<>();
-        collectProfiles(action, timeline, callbacks);
+        List<DeviceEvent> deviceEvents = new ArrayList<>();
+        List<Scheduled> scheduled = new ArrayList<>();
+        collectProfiles(action, timeline, scheduled, 0, false);
+        scheduled.sort(Comparator.comparingDouble(Scheduled::time).thenComparingInt(item ->
+                item.action instanceof Device device && device.order != null ? device.order : 0));
+        for (Scheduled item : scheduled) {
+            if (item.action instanceof Device device) {
+                deviceEvents.add(event(item.time, device));
+            } else {
+                if (callbacks == null) throw new IllegalArgumentException("Unexpected generated callback");
+                int before = callbacks.size();
+                if (item.action.run(new TelemetryPacket())) throw new IllegalArgumentException("Generated device action must be instantaneous");
+                // A later trigger may drain preceding endpoint markers before its own command.
+                for (int i = before; i < callbacks.size(); i++) deviceEvents.add(event(item.time, callbacks.get(i)));
+            }
+        }
         double duration = timeline.stream().mapToDouble(profile -> finite(profile.duration(), "profile duration")).sum();
         finite(duration, "route duration");
         double interval = Math.max(SAMPLE_INTERVAL_SECONDS, duration / TARGET_MAX_SAMPLES);
         List<Sample> samples = new ArrayList<>();
         List<Phase> phases = new ArrayList<>();
-        List<DeviceEvent> deviceEvents = new ArrayList<>();
         Pose2d pose = start;
         double heading = request.motion.start.heading;
         double time = 0;
         samples.add(sampleAt(time, pose, heading));
         for (ProfileAction profile : timeline) {
-            if (profile instanceof Device device) deviceEvents.add(new DeviceEvent(time, device.deviceId, device.command, device.value));
             double profileDuration = profile.duration();
             if (profileDuration < 0) {
                 throw new IllegalArgumentException("Road Runner returned a negative profile duration");
@@ -273,7 +315,7 @@ public final class RouteWorker {
             phases.add(new Phase(profile.type(), time, time + profileDuration));
             time += profileDuration;
         }
-        return new Preview(request.projectRevision, request.configurationRevision, time, samples, phases, deviceEvents);
+        return new Preview(request.projectRevision, request.configurationRevision, time, samples, phases, deviceEvents, motionPaths(request.motion));
     }
 
     private static Sample sampleAt(double time, Pose2d pose, double heading) {
@@ -281,25 +323,75 @@ public final class RouteWorker {
                 finite(heading, "sample heading"));
     }
 
-    private static void collectProfiles(Action action, List<ProfileAction> profiles, List<Device> callbacks) {
+    /** Inspect native parallel marker delays without treating them as motion waits or adding duration. */
+    private static double collectProfiles(Action action, List<ProfileAction> profiles, List<Scheduled> scheduled,
+                                          double time, boolean markerBranch) {
         if (action instanceof SequentialAction sequential) {
+            double elapsed = 0;
             for (Action child : sequential.getInitialActions()) {
-                collectProfiles(child, profiles, callbacks);
+                elapsed += collectProfiles(child, profiles, scheduled, time + elapsed, markerBranch);
             }
-        } else if (action instanceof ProfileAction profile) {
-            profiles.add(profile);
-        } else if (action instanceof SleepAction sleep) {
-            profiles.add(new Wait(sleep.getDt()));
-        } else if (!(action instanceof NullAction)) {
-            if (callbacks == null) throw new IllegalArgumentException("Unsupported Road Runner action " + action.getClass().getSimpleName());
-            int before = callbacks.size();
-            // Generated mechanism actions are instantaneous callbacks. Execute once without
-            // hardware and retain the payload at this exact position in the action tree.
-            if (action.run(new TelemetryPacket()) || callbacks.size() != before + 1) {
-                throw new IllegalArgumentException("Generated device action must issue exactly one instantaneous command");
-            }
-            profiles.add(callbacks.get(before));
+            return elapsed;
         }
+        if (action instanceof ParallelAction parallel) {
+            double duration = 0;
+            List<Action> children = parallel.getInitialActions();
+            for (int index = 0; index < children.size(); index++) {
+                duration = Math.max(duration, collectProfiles(children.get(index), profiles, scheduled,
+                        time, markerBranch || index > 0));
+            }
+            return duration;
+        }
+        if (action instanceof SleepAction sleep) {
+            if (!markerBranch) profiles.add(new Wait(sleep.getDt()));
+            return sleep.getDt();
+        }
+        if (action instanceof NullAction) return 0;
+        if (!(action instanceof ProfileAction)) {
+            scheduled.add(new Scheduled(time, action));
+            if (!markerBranch) profiles.add(new Device("generated-command", "stop", null));
+            return 0;
+        }
+        ProfileAction profile = (ProfileAction) action;
+        if (profile instanceof Device device) {
+            scheduled.add(new Scheduled(time, device));
+            if (device.markerId == null) profiles.add(profile);
+        } else {
+            if (markerBranch) throw new IllegalArgumentException("Marker branch cannot contain robot motion");
+            profiles.add(profile);
+        }
+        return profile.duration();
+    }
+
+    private static DeviceEvent event(double time, Device device) {
+        return new DeviceEvent(time, device.deviceId, device.command, device.value, device.markerId, device.stepIndex);
+    }
+
+    private static CompositePositionPath<Arclength> movePath(Vector2d start, Operation operation) {
+        PositionPathSeqBuilder path = new PositionPathSeqBuilder(start,
+                finite(operation.type.equals("line") ? operation.tangent : operation.startTangent, "move tangent"), 1e-6);
+        return (operation.type.equals("line") ? path.strafeTo(operation.position())
+                : path.splineTo(operation.position(), finite(operation.endTangent, "endTangent"))).build().get(0);
+    }
+
+    private static List<MotionPath> motionPaths(Motion motion) {
+        List<MotionPath> paths = new ArrayList<>();
+        Vector2d previous = motion.start.toRoadRunner().position;
+        for (int index = 0; index < motion.operations.size(); index++) {
+            Operation operation = motion.operations.get(index);
+            if (!operation.type.equals("line") && !operation.type.equals("spline")) continue;
+            CompositePositionPath<Arclength> path = movePath(previous, operation);
+            List<PathSample> samples = new ArrayList<>();
+            int intervals = Math.max(1, Math.min(1000, (int) Math.ceil(path.length() / 0.5)));
+            for (int i = 0; i <= intervals; i++) {
+                double progress = i / (double) intervals;
+                Vector2d point = path.get(progress * path.length(), 1).value();
+                samples.add(new PathSample(progress, point.x, point.y));
+            }
+            paths.add(new MotionPath(operation.stepIndex == null ? index : operation.stepIndex, samples));
+            previous = operation.position();
+        }
+        return paths;
     }
 
     private static Generated buildGeneratedRoute(Pose2d expectedStart, Constraints constraints)
@@ -314,8 +406,11 @@ public final class RouteWorker {
         try {
             Class<?> callbackType = Class.forName(GENERATED_CLASS + "$DeviceCommand");
             Object callback = Proxy.newProxyInstance(callbackType.getClassLoader(), new Class<?>[]{callbackType}, (proxy, method, arguments) -> {
-                if (!method.getName().equals("apply")) throw new UnsupportedOperationException("Unexpected device callback method");
-                callbacks.add(new Device((String) arguments[0], (String) arguments[1], (Double) arguments[2]));
+                if (method.getName().equals("marker")) {
+                    callbacks.add(new Device((String) arguments[2], (String) arguments[3], (Double) arguments[4], (String) arguments[0], (Integer) arguments[1], null));
+                } else if (method.getName().equals("apply")) {
+                    callbacks.add(new Device((String) arguments[0], (String) arguments[1], (Double) arguments[2]));
+                } else throw new UnsupportedOperationException("Unexpected device callback method");
                 return null;
             });
             appended = route.getMethod("appendTo", TrajectoryActionBuilder.class, callbackType)
@@ -344,7 +439,8 @@ public final class RouteWorker {
         if (expected.deviceEvents.size() != generated.deviceEvents.size()) throw new IllegalArgumentException("Generated Java has a different device action count");
         for (int i = 0; i < expected.deviceEvents.size(); i++) {
             DeviceEvent a = expected.deviceEvents.get(i), b = generated.deviceEvents.get(i);
-            if (!a.deviceId.equals(b.deviceId) || !a.command.equals(b.command)
+            if (!Objects.equals(a.markerId, b.markerId) || !Objects.equals(a.stepIndex, b.stepIndex)
+                    || !a.deviceId.equals(b.deviceId) || !a.command.equals(b.command)
                     || (a.value == null ? b.value != null : b.value == null || !a.value.equals(b.value))) {
                 throw new IllegalArgumentException("Generated Java device action payload or order differs");
             }

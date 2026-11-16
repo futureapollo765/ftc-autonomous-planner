@@ -8,6 +8,8 @@ export type PedroMove = {
   end: Pose;
   controls: Point[];
   headingMode: 'constant' | 'linear' | 'tangent';
+  stepIndex?: number;
+  markers?: NonNullable<Extract<Project['routine']['steps'][number], { type: 'line' }>['markers']>;
 };
 export type PedroOperation = PedroMove | { type: 'turn'; angle: number } | { type: 'wait'; seconds: number } | DeviceOperation;
 export type ResolvedPedroMotion = {
@@ -70,7 +72,7 @@ export function resolvePedroProject(project: Project): PedroCompilationRequest {
   const errors = validateProject(project, 'preview').filter(issue => issue.severity === 'error');
   if (errors.length) throw new Error(errors.map(issue => `${issue.path} — ${issue.message}`).join('\n'));
   let previous = { ...project.routine.start };
-  const operations: PedroOperation[] = project.routine.steps.map(step => {
+  const operations: PedroOperation[] = project.routine.steps.map((step, stepIndex) => {
     if (step.type === 'turn') {
       previous = { ...previous, heading: previous.heading + step.angle };
       return { ...step };
@@ -92,7 +94,8 @@ export function resolvePedroProject(project: Project): PedroCompilationRequest {
       controls.push({ x: step.x - Math.cos(step.endTangent) * handleLength, y: step.y - Math.sin(step.endTangent) * handleLength });
     }
     previous = { x: step.x, y: step.y, heading: endHeading };
-    return { type: step.type === 'line' ? 'line' : 'bezier', start, end: { ...previous }, controls, headingMode };
+    return { type: step.type === 'line' ? 'line' : 'bezier', start, end: { ...previous }, controls, headingMode, stepIndex,
+      ...(step.markers?.length ? { markers: step.markers.map(marker => ({ ...marker })) } : {}) };
   });
   return {
     backend: 'pedro-3.0', projectRevision: projectHash(project), configurationRevision: configurationHash(project),

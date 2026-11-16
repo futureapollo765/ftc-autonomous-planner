@@ -262,6 +262,22 @@ p {
   font-family: "IBM Plex Mono", monospace;
   font-size: 11px;
 }
+.path-marker-step {
+  margin-left: 22px;
+  padding: 9px 12px;
+  text-align: left;
+  border-left: 2px solid #d9a8ff;
+  overflow-wrap: anywhere;
+}
+.path-marker-step span {
+  display: block;
+  color: #e4c4ff;
+}
+.path-marker-step small {
+  display: block;
+  margin-top: 4px;
+  color: #a5b8c7;
+}
 .add-actions {
   display: flex;
   gap: 7px;
@@ -298,6 +314,13 @@ details[open] > summary {
 .workspace-heading p {
   margin: 0;
 }
+.field-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 54%;
+}
 .field-canvas {
   display: block;
   width: min(100%, 660px);
@@ -309,6 +332,15 @@ details[open] > summary {
 }
 .field-canvas.adding {
   cursor: crosshair;
+}
+.field-canvas:focus-visible {
+  outline: 2px solid #d9a8ff;
+  outline-offset: -2px;
+}
+.field-marker-note {
+  margin: 0 0 10px;
+  color: #e9c689;
+  font-size: 12px;
 }
 .canvas-caption {
   display: flex;
@@ -447,6 +479,15 @@ footer {
   }
 }
 @media (max-width: 720px) {
+  .workspace-heading {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  .field-tools {
+    justify-content: flex-start;
+    max-width: 100%;
+  }
   header {
     align-items: flex-start;
     flex-direction: column;

@@ -28,6 +28,16 @@ The motion resolver emits the start pose, units, resolved line and spline tangen
 
 The desktop action factories retain the actual `TimeTrajectory` and `TimeTurn` profiles. The sampler follows the resulting sequential actions and wait durations, typically sampling every 25 ms and including phase boundaries. The desktop classpath uses only JVM artifacts. The generated FTC package supplies hardware bindings, drive-encoder or tracking-wheel localization with IMU heading, trajectory following, and an interruptible LinearOpMode. The preview reports commanded motion and timing. On-robot tracking depends on measured calibration and drive tuning. [Road Runner tuning](https://rr.brott.dev/docs/v1-0/tuning/)
 
+Path-action markers attach to each move by arc-length fraction. Both worker and
+generated route schedule Road Runner's native `afterDisp` callbacks, which run
+alongside the existing trajectory without changing its profile. A per-run
+dispatcher preserves saved order when parallel callbacks share a boundary,
+including a move's endpoint marker before a following Stop. The desktop sampler
+walks those parallel branches and validates command identity, values, order and
+timing in addition to motion. Triggers follow commanded trajectory progress;
+they do not establish measured arrival or mechanism readiness. See
+[device-action behavior](devices.md).
+
 ## Coordinates and calibration
 
 - Store inches, radians and seconds. Convert to display millimeters or degrees at the editor boundary.

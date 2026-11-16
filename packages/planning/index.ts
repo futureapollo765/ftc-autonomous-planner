@@ -3,6 +3,7 @@ import {
   projectHash,
   validateProject,
   type Project,
+  type PathMarker,
 } from "../project/index.ts";
 
 export type Sample = { time: number; x: number; y: number; heading: number };
@@ -12,16 +13,18 @@ export type DeviceOperation = {
   command: "power" | "velocity" | "position" | "stop";
   value?: number;
 };
-export type DeviceEvent = Omit<DeviceOperation, "type"> & { time: number };
+export type DeviceEvent = Omit<DeviceOperation, "type"> & { time: number; markerId?: string; stepIndex?: number };
+export type MoveMarkers = { markers?: PathMarker[]; stepIndex?: number };
+export type MotionPath = { stepIndex: number; samples: { progress: number; x: number; y: number }[] };
 export type Operation =
-  | { type: "line"; x: number; y: number; tangent: number }
-  | {
+  | ({ type: "line"; x: number; y: number; tangent: number } & MoveMarkers)
+  | ({
       type: "spline";
       x: number;
       y: number;
       startTangent: number;
       endTangent: number;
-    }
+    } & MoveMarkers)
   | { type: "turn"; angle: number }
   | { type: "wait"; seconds: number }
   | DeviceOperation;
@@ -55,6 +58,7 @@ export type CompilationResult = {
   samples: Sample[];
   phases: MotionPhase[];
   deviceEvents?: DeviceEvent[];
+  motionPaths?: MotionPath[];
 };
 
 export function resolveProject(project: Project): CompilationRequest {
@@ -66,16 +70,18 @@ export function resolveProject(project: Project): CompilationRequest {
       errors.map((issue) => `${issue.path} — ${issue.message}`).join("\n"),
     );
   let previous = project.routine.start;
-  const operations: Operation[] = project.routine.steps.map((step) => {
+  const operations: Operation[] = project.routine.steps.map((step, stepIndex) => {
     if (step.type === "line") {
       // JSON saves either signed zero as 0. Resolve its geometric tangent consistently.
       const deltaY = step.y - previous.y;
       const tangent = Math.atan2(deltaY === 0 ? 0 : deltaY, step.x - previous.x);
       previous = { ...previous, x: step.x, y: step.y };
-      return { ...step, tangent };
+      return { ...step, tangent, stepIndex };
     }
-    if (step.type === "spline")
+    if (step.type === "spline") {
       previous = { ...previous, x: step.x, y: step.y };
+      return { ...step, stepIndex };
+    }
     if (step.type === "turn")
       previous = { ...previous, heading: previous.heading + step.angle };
     if (step.type === "bezier") throw new Error("Bezier curves require the Pedro backend.");

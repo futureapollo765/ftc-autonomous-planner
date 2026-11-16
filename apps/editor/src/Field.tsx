@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { Project, Pose, Point } from "../../../packages/project/index.ts";
 import {
   bodyToField,
@@ -6,10 +6,22 @@ import {
   footprint,
 } from "../../../packages/geometry/index.ts";
 import { BIOBUZZ_FIELD } from "../../../packages/geometry/field.ts";
+import { moveRoutePoint } from "../../../packages/geometry/curves.ts";
+import { markerPaths, nearestPathPoint, pathMarkerPosition, type PathLocation } from "../../../packages/geometry/markers.ts";
+import { pathMarkers } from "../../../packages/project/markers.ts";
 import type { CompilationResult } from "../../../packages/planning/index.ts";
 
 type Control = "control1" | "control2";
 type Drag = Point & { index: number; control?: Control };
+type MarkerDrag = {
+  fromStepIndex: number;
+  markerId: string;
+  originalProgress: number;
+  target: PathLocation;
+  pointerStart: Point;
+  grabOffset: Point;
+  moved: boolean;
+};
 type Props = {
   project: Project;
   result?: CompilationResult;
@@ -20,6 +32,12 @@ type Props = {
   onControlMove?: (index: number, control: Control, x: number, y: number) => void;
   onAdd: (x: number, y: number) => void;
   adding: boolean;
+  selectedMarker?: { stepIndex: number; markerId: string };
+  placingMarker?: boolean;
+  onMarkerSelect?: (stepIndex: number, markerId: string) => void;
+  onMarkerPlace?: (stepIndex: number, progress: number) => void;
+  onMarkerMove?: (fromStepIndex: number, markerId: string, toStepIndex: number, progress: number) => void;
+  onMarkerCancel?: () => void;
 };
 
 function drawBiobuzz(
@@ -98,12 +116,33 @@ export function Field({
   onControlMove,
   onAdd,
   adding,
+  selectedMarker,
+  placingMarker,
+  onMarkerSelect,
+  onMarkerPlace,
+  onMarkerMove,
+  onMarkerCancel,
 }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [canvasWidth, setCanvasWidth] = useState(800);
   const [drag, setDrag] = useState<Drag>();
+  const [markerDrag, setMarkerDrag] = useState<MarkerDrag>();
+  const [markerHover, setMarkerHover] = useState<PathLocation>();
   const width = project.field.width > 0 ? project.field.width : 144;
   const height = project.field.height > 0 ? project.field.height : 144;
   const scale = 680 / Math.max(width, height);
+  const canvasUnitsPerPixel = 800 / Math.max(1, canvasWidth);
+  const markerLift = Math.max(22, 16 * canvasUnitsPerPixel);
+  const markerHitRadius = Math.max(13, 14 * canvasUnitsPerPixel);
+  const placementRadius = Math.max(24, 18 * canvasUnitsPerPixel);
+  useEffect(() => {
+    const element = canvas.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => setCanvasWidth(element.getBoundingClientRect().width));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => { if (!placingMarker) setMarkerHover(undefined); }, [placingMarker]);
   const points = [
     { ...project.routine.start, index: -1 },
     ...project.routine.steps.flatMap((step, index) =>
@@ -113,6 +152,28 @@ export function Field({
     ),
   ];
   const screen = (x: number, y: number) => ({ x: 400 + x * scale, y: 400 - y * scale });
+  const paths = useMemo(() => {
+    if (!drag) return markerPaths(project, result?.motionPaths);
+    const preview = structuredClone(project);
+    if (drag.control) {
+      const step = preview.routine.steps[drag.index];
+      if (step.type === "bezier") step[drag.control] = { x: drag.x, y: drag.y };
+    } else moveRoutePoint(preview, drag.index, drag.x, drag.y);
+    return markerPaths(preview);
+  }, [project, result, drag]);
+  const markers = pathMarkers(project).flatMap(({ stepIndex, marker }) => {
+    const dragging = markerDrag?.markerId === marker.id ? markerDrag : undefined;
+    const position = dragging?.target ?? pathMarkerPosition(paths, stepIndex, marker.progress);
+    if (!position) return [];
+    return [{ stepIndex, marker, position, point: screen(position.x, position.y),
+      deviceName: project.robot.devices?.find(device => device.id === marker.deviceId)?.label ?? marker.deviceId }];
+  });
+  // Lift marker handles off the route so a marker at 0% or 100% never hides a waypoint.
+  const markerHandles = markers.map((entry, index) => {
+    const stack = markers.slice(0, index).filter(other => Math.hypot(other.point.x - entry.point.x, other.point.y - entry.point.y) < markerLift).length;
+    return { ...entry, handle: { x: entry.point.x, y: entry.point.y - markerLift * (1 + stack) } };
+  });
+  const approximateMarkers = (placingMarker || markers.length > 0) && paths.some(path => path.approximate);
   const endpoint = (point: Point, index: number): Point =>
     drag && !drag.control && drag.index === index ? drag : point;
   const previousPoint = (index: number) =>
@@ -171,19 +232,11 @@ export function Field({
         else context.lineTo(p.x, p.y);
       });
     } else {
-      const start = endpoint(project.routine.start, -1);
-      const first = screen(start.x, start.y);
-      context.moveTo(first.x, first.y);
-      project.routine.steps.forEach((step, index) => {
-        if (step.type !== "line" && step.type !== "spline" && step.type !== "bezier") return;
-        const end = endpoint(step, index);
-        const p = screen(end.x, end.y);
-        if (step.type === "bezier") {
-          const a = controlPoint(index, "control1"), b = controlPoint(index, "control2");
-          const c1 = screen(a.x, a.y), c2 = screen(b.x, b.y);
-          context.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, p.x, p.y);
-        } else context.lineTo(p.x, p.y);
-      });
+      paths.forEach(path => path.samples.forEach((point, index) => {
+        const p = screen(point.x, point.y);
+        if (index === 0) context.moveTo(p.x, p.y);
+        else context.lineTo(p.x, p.y);
+      }));
     }
     context.stroke();
     context.setLineDash([]);
@@ -242,7 +295,48 @@ export function Field({
     context.arc(center.x, center.y, 3, 0, 2 * Math.PI);
     context.fillStyle = "#fff";
     context.fill();
-  }, [project, result, pose, selected, drag, width, height, scale]);
+    const drawMarker = (anchor: Point, handle: Point, label: string, active: boolean, ghost = false) => {
+      const radius = Math.max(8, 6 * canvasUnitsPerPixel);
+      context.strokeStyle = active ? "#ffffff" : "#d9a8ff";
+      context.lineWidth = Math.max(active ? 2.5 : 1.5, canvasUnitsPerPixel);
+      context.setLineDash(ghost ? [3, 3] : []);
+      context.beginPath();
+      context.moveTo(anchor.x, anchor.y);
+      context.lineTo(handle.x, handle.y);
+      context.stroke();
+      context.beginPath();
+      context.moveTo(handle.x, handle.y - radius);
+      context.lineTo(handle.x + radius, handle.y);
+      context.lineTo(handle.x, handle.y + radius);
+      context.lineTo(handle.x - radius, handle.y);
+      context.closePath();
+      context.fillStyle = active ? "#8954b8" : "#38284b";
+      context.fill();
+      context.stroke();
+      context.setLineDash([]);
+      const fontSize = Math.max(12, 11 * canvasUnitsPerPixel);
+      context.font = `${active ? "600 " : ""}${fontSize}px system-ui`;
+      const gap = radius + 7, available = Math.max(handle.x, 800 - handle.x) - gap - 8;
+      let text = label;
+      while (text.length > 2 && context.measureText(text).width > available) text = `${text.slice(0, -2)}…`;
+      const labelWidth = context.measureText(text).width;
+      const labelX = handle.x + gap + labelWidth > 795 ? handle.x - gap - labelWidth : handle.x + gap;
+      context.fillStyle = "#17212ce8";
+      context.fillRect(labelX - 3, handle.y - fontSize * .75, labelWidth + 6, fontSize * 1.4);
+      context.fillStyle = active ? "#ffffff" : "#e7c7ff";
+      context.fillText(text, labelX, handle.y + fontSize * .25);
+    };
+    [...markerHandles].sort((a, b) => Number(a.marker.id === selectedMarker?.markerId) - Number(b.marker.id === selectedMarker?.markerId))
+      .forEach(entry => {
+        const active = selectedMarker?.markerId === entry.marker.id;
+        const progress = markerDrag?.markerId === entry.marker.id ? markerDrag.target.progress : entry.marker.progress;
+        drawMarker(entry.point, entry.handle, `${entry.deviceName} · ${Math.round(progress * 100)}%`, active);
+      });
+    if (placingMarker && markerHover) {
+      const point = screen(markerHover.x, markerHover.y);
+      drawMarker(point, { x: point.x, y: point.y - markerLift }, `Place action · ${Math.round(markerHover.progress * 100)}%`, true, true);
+    }
+  }, [project, result, pose, selected, drag, markerDrag, markerHover, selectedMarker, placingMarker, paths, width, height, scale, canvasUnitsPerPixel, markerLift]);
   const coordinates = (event: PointerEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     return {
@@ -250,17 +344,40 @@ export function Field({
       y: (400 - ((event.clientY - rect.top) * 800) / rect.height) / scale,
     };
   };
-  return (
+  return <>
     <canvas
       ref={canvas}
       width={800}
       height={800}
       aria-label="Autonomous field editor"
       role="img"
-      className={adding ? "field-canvas adding" : "field-canvas"}
+      tabIndex={0}
+      aria-description="Device actions appear as purple diamonds above the path. Drag a diamond along a path or use its action editor. With an action selected, use arrow keys to adjust its position, Shift for larger steps, or Home and End."
+      className={adding || placingMarker ? "field-canvas adding" : "field-canvas"}
       onPointerDown={(event) => {
+        if (event.button !== 0) return;
         const p = coordinates(event);
+        event.currentTarget.focus({ preventScroll: true });
+        if (placingMarker) {
+          const nearest = nearestPathPoint(paths, p, { stepIndex: markerHover?.stepIndex ?? selectedMarker?.stepIndex ?? selected, progress: markerHover?.progress });
+          if (nearest && nearest.distance * scale < placementRadius) onMarkerPlace?.(nearest.stepIndex, nearest.progress);
+          setMarkerHover(undefined);
+          return;
+        }
         if (adding) { onAdd(p.x, p.y); return; }
+        const pointer = screen(p.x, p.y);
+        const marker = [...markerHandles].reverse().sort((a, b) => Number(b.marker.id === selectedMarker?.markerId) - Number(a.marker.id === selectedMarker?.markerId))
+          .find(entry => Math.hypot(entry.handle.x - pointer.x, entry.handle.y - pointer.y) < markerHitRadius);
+        if (marker) {
+          onMarkerSelect?.(marker.stepIndex, marker.marker.id);
+          if (onMarkerMove) {
+            setMarkerDrag({ fromStepIndex: marker.stepIndex, markerId: marker.marker.id, originalProgress: marker.marker.progress,
+              target: { ...marker.position, stepIndex: marker.stepIndex, progress: marker.marker.progress, distance: 0 },
+              pointerStart: p, grabOffset: { x: p.x - marker.position.x, y: p.y - marker.position.y }, moved: false });
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }
+          return;
+        }
         const step = project.routine.steps[selected];
         if (step?.type === "bezier" && onControlMove) {
           for (const control of ["control1", "control2"] as const) {
@@ -277,15 +394,51 @@ export function Field({
         setDrag({ index: nearby.index, x: nearby.x, y: nearby.y });
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
-      onPointerMove={(event) => { if (drag) setDrag({ ...drag, ...coordinates(event) }); }}
+      onPointerMove={(event) => {
+        const point = coordinates(event);
+        if (drag) setDrag({ ...drag, ...point });
+        else if (markerDrag) {
+          const target = nearestPathPoint(paths, { x: point.x - markerDrag.grabOffset.x, y: point.y - markerDrag.grabOffset.y }, markerDrag.target);
+          if (target) setMarkerDrag({ ...markerDrag, target,
+            moved: markerDrag.moved || Math.hypot(point.x - markerDrag.pointerStart.x, point.y - markerDrag.pointerStart.y) * scale > 3 });
+        } else if (placingMarker) {
+          const target = nearestPathPoint(paths, point, { stepIndex: markerHover?.stepIndex ?? selected, progress: markerHover?.progress });
+          setMarkerHover(target && target.distance * scale < placementRadius ? target : undefined);
+        }
+      }}
       onPointerUp={() => {
+        if (markerDrag) {
+          if (markerDrag.moved && (markerDrag.fromStepIndex !== markerDrag.target.stepIndex || Math.abs(markerDrag.originalProgress - markerDrag.target.progress) > 1e-8)) {
+            onMarkerMove?.(markerDrag.fromStepIndex, markerDrag.markerId, markerDrag.target.stepIndex, markerDrag.target.progress);
+          }
+          setMarkerDrag(undefined);
+          return;
+        }
         if (!drag) return;
         const x = Math.round(drag.x * 100) / 100, y = Math.round(drag.y * 100) / 100;
         if (drag.control) onControlMove?.(drag.index, drag.control, x, y);
         else onMove(drag.index, x, y);
         setDrag(undefined);
       }}
-      onPointerCancel={() => setDrag(undefined)}
+      onPointerCancel={() => { setDrag(undefined); setMarkerDrag(undefined); }}
+      onPointerLeave={() => { if (!markerDrag) setMarkerHover(undefined); }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          setDrag(undefined); setMarkerDrag(undefined); setMarkerHover(undefined); onMarkerCancel?.();
+          return;
+        }
+        if (!selectedMarker || !onMarkerMove || markerDrag || drag) return;
+        const entry = markers.find(entry => entry.marker.id === selectedMarker.markerId);
+        if (!entry) return;
+        const direction = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+        const next = event.key === "Home" ? 0 : event.key === "End" ? 1 : direction
+          ? entry.marker.progress + direction * (event.shiftKey ? 0.05 : 0.01) : undefined;
+        if (next === undefined) return;
+        event.preventDefault();
+        const progress = Math.max(0, Math.min(1, next));
+        if (progress !== entry.marker.progress) onMarkerMove(entry.stepIndex, entry.marker.id, entry.stepIndex, progress);
+      }}
     />
-  );
+    {approximateMarkers && <p className="field-marker-note">Curve marker positions are approximate until a fresh preview is available.</p>}
+  </>;
 }
