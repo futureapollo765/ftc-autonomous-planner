@@ -32,7 +32,11 @@ import { defaultDeviceCommand } from "../../../packages/project/devices.ts";
 import { createPathMarker, movePathMarker, pathMarkers, updatePathMarkerCommand } from "../../../packages/project/markers.ts";
 import { DeviceActionEditor, deviceActionSummary } from "./DeviceActionEditor.tsx";
 import { DevicePreview } from "./DevicePreview.tsx";
+import { browserOnly, exportProject, loadServerProject, previewProject } from "./services.ts";
+import { MAX_PROJECT_BYTES, projectFile, readDraft, saveDraft, type DraftState } from "./drafts.ts";
 import "./style.css";
+
+const draftKey = `ftc-autonomous-planner:draft:v1:${import.meta.env.BASE_URL}`;
 
 function download(name: string, content: BlobPart, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -73,15 +77,23 @@ function NumberField({
 }
 
 function App() {
+  const [startupDraft] = useState<DraftState>(() => {
+    if (!browserOnly) return { raw: null };
+    try { return readDraft(window.localStorage, draftKey); }
+    catch { return { raw: null, problem: 'Browser storage is unavailable. Use Save project to keep a file.' }; }
+  });
   const [history, setHistory] = useState<{
     past: Project[];
     present: Project;
     future: Project[];
-  }>({ past: [], present: pedroExampleProject(), future: [] });
+  }>(() => ({ past: [], present: startupDraft.project ?? pedroExampleProject(), future: [] }));
   const project = history.present;
   const isPedro = project.exportTarget === "pedro-3.0";
   const devices = project.robot.devices ?? [];
-  const previewLabel = isPedro ? "Pedro path preview" : "Road Runner trajectory preview";
+  const previewLabel = browserOnly ? "Browser path preview" : isPedro ? "Pedro path preview" : "Road Runner trajectory preview";
+  const draftBaseline = useRef(startupDraft.raw);
+  const [draftPaused, setDraftPaused] = useState(!!startupDraft.problem);
+  const [draftStatus, setDraftStatus] = useState(startupDraft.problem ?? (startupDraft.project ? 'Restored the draft saved in this browser.' : 'Drafts stay in this browser.'));
   const [tab, setTab] = useState<"route" | "robot">("route");
   const [selected, setSelected] = useState(-1);
   const [selectedMarkerId,setSelectedMarkerId]=useState<string>();
@@ -162,14 +174,14 @@ function App() {
     );
   };
   useEffect(() => {
+    if (browserOnly) return;
     let active = true;
-    fetch("/api/project")
-      .then((response) => response.json())
+    loadServerProject()
       .then((value) => {
         if (active)
           setHistory({
             past: [],
-            present: parseProject(JSON.stringify(value)),
+            present: value,
             future: [],
           });
       })
@@ -177,6 +189,27 @@ function App() {
     return () => {
       active = false;
     };
+  }, []);
+  useEffect(() => {
+    if (!browserOnly || draftPaused) return;
+    try {
+      draftBaseline.current = saveDraft(window.localStorage, draftKey, project, draftBaseline.current);
+      setDraftStatus('Draft saved in this browser.');
+    } catch (error) {
+      setDraftPaused(true);
+      setDraftStatus(error instanceof DOMException ? 'Browser storage is full or unavailable. Use Save project to keep a file.' : String(error instanceof Error ? error.message : error));
+    }
+  }, [revision, draftPaused]);
+  useEffect(() => {
+    if (!browserOnly) return;
+    const changed = (event: StorageEvent) => {
+      if ((event.key === draftKey || event.key === null) && event.newValue !== draftBaseline.current) {
+        setDraftPaused(true);
+        setDraftStatus('Another tab changed the saved draft. Save a project file before replacing it.');
+      }
+    };
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
   }, []);
   useEffect(() => {
     const token = ++generation.current;
@@ -193,14 +226,7 @@ function App() {
     setStatus("Compiling motion preview…");
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch("/api/preview", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: serializeProject(project),
-          signal: controller.signal,
-        });
-        const value = await response.json();
-        if (!response.ok) throw new Error(value.error);
+        const value = await previewProject(project, controller.signal);
         if (token === generation.current && matchingResult(request, value)) {
           setResult(value);
           setStatus(previewLabel);
@@ -286,13 +312,8 @@ function App() {
   };
   const exportJava = async () => {
     try {
-      const response = await fetch("/api/export", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: serializeProject(project),
-      });
-      const value = await response.json();
-      if (!response.ok) throw new Error(value.error);
+      if (browserOnly) projectFile(project);
+      const value = await exportProject(project);
       const files: Zippable = Object.fromEntries(
         Object.entries(value as Record<string, string>).map(
           ([path, content]) => [
@@ -335,13 +356,12 @@ function App() {
             Open project
           </button>
           <button
-            onClick={() =>
-              download(
-                "project.ftcplan.json",
-                serializeProject(project),
-                "application/json",
-              )
-            }
+            onClick={() => {
+              try {
+                download("project.ftcplan.json", projectFile(project), "application/json");
+                setMessage('Project file download started. Open project restores this file on any device.');
+              } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
+            }}
           >
             Save project
           </button>
@@ -364,7 +384,10 @@ function App() {
           try {
             const file = event.target.files?.[0];
             if (file) {
-              replace(parseProject(await file.text()));
+              if (file.size > MAX_PROJECT_BYTES) throw new Error('Choose a project file smaller than 20 MB.');
+              const loaded = parseProject(await file.text());
+              projectFile(loaded);
+              replace(loaded);
               setMessage(`Loaded ${file.name}`);
             }
           } catch (error) {
@@ -400,6 +423,26 @@ function App() {
           </button>
         </div>
       </div>
+      {browserOnly && <div className="browser-storage" role="status">
+        <div><strong>{draftStatus}</strong><p>Use <b>Save project</b> for a backup or to move between devices. Files are opened and exported on your device; project data is not uploaded. Clearing browser data removes the draft.</p></div>
+        {draftPaused && <div className="storage-actions">
+          <button onClick={() => {
+            try {
+              const raw = window.localStorage.getItem(draftKey);
+              if (raw === null) setMessage('There is no saved browser draft to download.');
+              else download('saved-draft.ftcplan.json', raw, 'application/json');
+            } catch { setMessage('Browser storage is unavailable. Save project downloads the current project.'); }
+          }}>Download saved draft</button>
+          <button onClick={() => {
+            try {
+              const current = window.localStorage.getItem(draftKey);
+              draftBaseline.current = saveDraft(window.localStorage, draftKey, project, current);
+              setDraftPaused(false);
+              setDraftStatus('Draft saved in this browser.');
+            } catch { setMessage('The browser draft could not be saved. Use Save project to keep a file.'); }
+          }}>Use current project as draft</button>
+        </div>}
+      </div>}
       <main>
         <aside className="panel inspector">
           <nav>
@@ -793,6 +836,9 @@ function App() {
               {playing ? "Pause" : "Play"}
             </button>
             <input
+              // A revision temporarily clears max while compiling. Remount so native
+              // range clamping cannot leave React's change tracker at the old value.
+              key={revision}
               aria-label="Playback timeline"
               type="range"
               min="0"
@@ -825,7 +871,7 @@ function App() {
               </strong>
               <small>
                 {currentResult
-                  ? (isPedro ? "Estimated playback timing · Pedro controls motion on the robot" : "Commanded timing · physical tracking requires robot testing")
+                  ? (browserOnly ? "Estimated timing · use the local app for library-generated preview" : isPedro ? "Estimated playback timing · Pedro controls motion on the robot" : "Commanded timing · physical tracking requires robot testing")
                   : status}
               </small>
             </div>

@@ -8,6 +8,7 @@ const executablePath = process.env.FTC_PLAN_CHROME
 export default defineConfig({
   testDir: './tests',
   testMatch: '*.spec.ts',
+  testIgnore: 'pages.spec.ts',
   timeout: 60_000,
   expect: { timeout: 20_000 },
   workers: 1,

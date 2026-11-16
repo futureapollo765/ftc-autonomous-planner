@@ -1,0 +1,100 @@
+import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { strFromU8, unzipSync } from 'fflate';
+import { exampleProject, parseProject, pedroExampleProject, serializeProject } from '../packages/project/index.ts';
+import { createDevice } from '../packages/project/devices.ts';
+import { exportBundle } from '../packages/export/index.ts';
+
+async function download(page: Page, button: string) {
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: button, exact: true }).click();
+  return readFile(await (await pending).path());
+}
+const key = 'ftc-autonomous-planner:draft:v1:/ftc-autonomous-planner/';
+
+test('Pages runs from static assets, restores drafts and saves portable files without API calls', async ({ page }, info) => {
+  const requests: string[] = [], errors: string[] = [];
+  page.on('request', request => requests.push(`${request.method()} ${request.url()}`));
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('./');
+  await expect(page.getByText('Browser path preview', { exact: true })).toBeVisible();
+  await expect(page.getByText('Draft saved in this browser.', { exact: true })).toBeVisible();
+  await page.getByLabel('Project name').fill('Shared competition plan');
+  await page.getByRole('button', { name: '+ Line', exact: true }).click();
+  await page.getByLabel('Target X (in)', { exact: true }).fill('35');
+  const saved = await download(page, 'Save project');
+  const project = parseProject(saved.toString());
+  expect(project.name).toBe('Shared competition plan');
+  await page.reload();
+  await expect(page.getByLabel('Project name')).toHaveValue(project.name);
+  await expect(page.getByText('Browser path preview', { exact: true })).toBeVisible();
+  // Project files remain usable with networking blocked after the application loads.
+  await page.route('**/*', route => route.abort());
+  await page.getByLabel('Project name').fill('Temporary edit');
+  await page.getByLabel('Load project file').setInputFiles({ name: 'shared.ftcplan.json', mimeType: 'application/json', buffer: saved });
+  await expect(page.getByLabel('Project name')).toHaveValue(project.name);
+  expect(requests.some(request => /\/api\//.test(request))).toBe(false);
+  expect(requests.every(request => request.startsWith('GET '))).toBe(true);
+  expect(errors).toEqual([]);
+  await page.setViewportSize({ width: 320, height: 1000 });
+  await page.screenshot({ path: info.outputPath('pages-mobile.png'), fullPage: true });
+  const overflow = await page.evaluate(() => [...document.querySelectorAll('*')].filter(element => element.getBoundingClientRect().right > innerWidth + 1).map(element => ({ tag: element.tagName, className: element.className, width: element.getBoundingClientRect().width, right: element.getBoundingClientRect().right })));
+  expect(overflow).toEqual([]);
+});
+
+test('Pages preserves marker playback and downloads exactly the same Java bundles as the local app', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
+  await page.goto('./');
+  for (const project of [pedroExampleProject(), exampleProject()]) {
+    const intake = createDevice(project, 'intake'); intake.enabled = true; intake.hardwareName = 'intake';
+    project.robot.devices = [intake];
+    project.routine = { start: { x: 0, y: 0, heading: 0 }, steps: [{ type: 'line', x: 36, y: 0, markers: [
+      { id: 'collect', progress: .25, deviceId: intake.id, command: 'power', value: .65 },
+    ] }, { type: 'line', x: 60, y: 0 }] };
+    await page.getByLabel('Load project file').setInputFiles({ name: 'online.ftcplan.json', mimeType: 'application/json', buffer: Buffer.from(serializeProject(project)) });
+    await expect(page.getByRole('button', { name: /^Path action:/ })).toHaveCount(1);
+    await expect(page.getByLabel('Motion library')).toHaveValue(project.exportTarget);
+    await expect(page.getByText('Browser path preview', { exact: true })).toBeVisible();
+    const timeline = page.getByRole('slider', { name: 'Playback timeline' });
+    await expect(timeline).toBeEnabled();
+    await expect(timeline).toHaveAttribute('max', String(60 / project.limits.maxWheelVel));
+    await timeline.scrollIntoViewIfNeeded();
+    const bounds = await timeline.boundingBox();
+    if (!bounds) throw new Error('Playback timeline is not visible');
+    await timeline.click({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
+    await expect(page.getByTestId(`device-state-${intake.id}`)).toContainText('65% power');
+    const bytes = await download(page, 'Export Java ↗');
+    const actual = Object.fromEntries(Object.entries(unzipSync(bytes)).map(([name, value]) => [name, strFromU8(value)]));
+    expect(actual).toEqual(await exportBundle(project));
+  }
+  expect(errors).toEqual([]);
+});
+
+test('Pages handles denied storage and damaged drafts without losing downloadable projects', async ({ page }) => {
+  await page.addInitScript(() => {
+    Storage.prototype.setItem = () => { throw new DOMException('Storage disabled', 'QuotaExceededError'); };
+  });
+  await page.goto('./');
+  await expect(page.getByText('Browser storage is full or unavailable. Use Save project to keep a file.', { exact: true })).toBeVisible();
+  expect(parseProject((await download(page, 'Save project')).toString()).name).toBeTruthy();
+});
+
+test('Pages preserves malformed drafts and detects updates from another tab', async ({ page, context }) => {
+  await page.goto('./');
+  await page.evaluate(storageKey => localStorage.setItem(storageKey, 'damaged project'), key);
+  await page.reload();
+  await expect(page.getByText('The saved draft could not be opened. Download it before replacing it.', { exact: true })).toBeVisible();
+  expect((await download(page, 'Download saved draft')).toString()).toBe('damaged project');
+  await page.getByRole('button', { name: 'Use current project as draft', exact: true }).click();
+  await expect(page.getByText('Draft saved in this browser.', { exact: true })).toBeVisible();
+  const other = await context.newPage(); await other.goto('./');
+  await other.getByLabel('Project name').fill('Changed in another tab');
+  await expect(page.getByText('Another tab changed the saved draft. Save a project file before replacing it.', { exact: true })).toBeVisible();
+  await page.getByLabel('Project name').fill('Keep this tab as a file');
+  await other.reload();
+  await expect(other.getByLabel('Project name')).toHaveValue('Changed in another tab');
+  expect(parseProject((await download(page, 'Save project')).toString()).name).toBe('Keep this tab as a file');
+  await page.getByLabel('Load project file').setInputFiles({ name: 'too-large.json', mimeType: 'application/json', buffer: Buffer.alloc(20_000_001, 32) });
+  await expect(page.getByText(/Choose a project file smaller than 20 MB/)).toBeVisible();
+  await expect(page.getByLabel('Project name')).toHaveValue('Keep this tab as a file');
+});

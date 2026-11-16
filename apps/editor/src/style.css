@@ -119,6 +119,7 @@ header {
 }
 .project-name {
   width: 265px;
+  min-width: 0;
   background: transparent;
   border: 1px solid transparent;
   padding: 5px 0;
@@ -130,6 +131,7 @@ header {
 }
 .history {
   margin-left: auto;
+  flex-shrink: 0;
   display: flex;
   gap: 7px;
 }
@@ -445,6 +447,22 @@ footer {
   max-width: 1600px;
   margin: auto;
 }
+.browser-storage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px max(18px, calc((100vw - 1544px) / 2));
+  color: #b7c9d5;
+  background: #192832;
+  border-bottom: 1px solid #2d3945;
+  font-size: 12px;
+}
+.browser-storage strong { color: #c6f4e5; }
+.browser-storage p { margin: 5px 0 0; line-height: 1.5; max-width: 900px; }
+.storage-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.storage-actions button { font-size: 12px; }
 .robot-inspector canvas {
   width: 100%;
 }

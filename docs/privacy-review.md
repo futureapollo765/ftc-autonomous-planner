@@ -27,3 +27,24 @@ Public visibility exposes the GitHub handle, noreply commit metadata, and existi
 - Five Chrome browser scenarios passed, including local-only network requests and the existing configuration, route, save/load, and export workflows.
 - Ignore rules exclude sample credential filenames and local project saves while allowing the checked-in example.
 - Gitleaks history and working-directory scans reported zero findings.
+
+## GitHub Pages edition
+
+The November 16, 2026 Pages update publishes only the built HTML, CSS and
+JavaScript assets. The source repository remains private while the website is
+public. The deployed files include example configuration, the shared project
+schema and Java templates; user-created projects are never part of deployment.
+
+Online preview and Java generation run in the browser. Opening a project does
+not upload it, and saving or exporting creates a local download. A browser
+draft is stored under a project-specific key when storage is available. Drafts
+are not cloud backups; clearing browser data removes them. Damaged drafts can
+be downloaded before replacement, and conflicting updates from another tab
+pause autosaving.
+
+The static build contains no local API endpoints, Node runtime dependencies,
+home-directory paths, credentials or personal/device identifiers found by the
+publication scan. Requests for the website's files still reach GitHub Pages;
+GitHub records visitor IP addresses for security, as described in
+[GitHub's Pages documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection).
+The local edition continues using the loopback bridge described above.

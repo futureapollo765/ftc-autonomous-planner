@@ -1,6 +1,6 @@
 # FTC Autonomous Planner
 
-A local React/TypeScript editor and Node CLI for configuring a four-motor mecanum
+An online and local React/TypeScript editor, plus a Node CLI, for configuring a four-motor mecanum
 robot, creating autonomous routes, previewing them with Pedro Pathing or Road
 Runner, and exporting Java for an FTC Robot Controller project.
 
@@ -16,7 +16,21 @@ The versioned project file is authoritative. The editor, preview worker and Java
 export use the same resolved route. Example hardware and tuning values are
 explicitly marked as assumptions.
 
-## Install and launch
+## Use online
+
+Open [FTC Autonomous Planner](https://futureapollo765.github.io/ftc-autonomous-planner/)
+in a modern browser. No installation, account or Java runtime is needed.
+**Save project** downloads a portable file; **Open project** restores it.
+The browser also keeps a recoverable local draft. Projects are not uploaded,
+and clearing site data removes the draft, so keep downloaded backups.
+**Export Java** generates the same robot code as the local app.
+
+Online playback uses sampled geometry and estimated timing. Use the local
+edition for real-library preview and Road Runner commanded timing. Both editions
+use the same project format and pinned robot libraries in their exports.
+See [hosting and file-saving details](docs/hosting.md) for GitHub Pages requirements.
+
+## Install and launch locally
 
 Requirements: Git, Node 22.12+ (or Node 20.19+), npm, and JDK 17+ for preview.
 JDK 21 is recommended for the Android compile fixtures. Initial installation
@@ -38,6 +52,10 @@ npm run planner -- open examples/biobuzz-pedro.ftcplan.json
 For a production editor build, run `npm run build` followed by `npm start`.
 Both launch modes include the local Node bridge and the selected JVM worker.
 Set `JAVA_HOME` if the default Java is unsuitable. The bridge binds to loopback.
+
+For static hosting, run `npm run build:pages`; `npm run preview:pages` serves that
+build locally at `http://127.0.0.1:4173/ftc-autonomous-planner/`. Only `dist/` is
+published. The GitHub Actions workflow rebuilds and deploys it after pushes to `main`.
 
 ## Use the editor
 

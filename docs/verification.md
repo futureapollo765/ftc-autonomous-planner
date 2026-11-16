@@ -61,3 +61,34 @@ Verified November 16, 2026. Users can place, drag and edit device actions on ind
 - The publishable source scan found no credentials or local personal/device identifiers. Generated exports and browser artifacts remain ignored.
 
 Pedro triggers follow feedback progress, including native momentum-preserving segment skipping. Road Runner triggers follow commanded trajectory displacement. Preview and software verification do not establish exact physical trigger location, mechanism readiness or robot clearance; confirm those on the robot.
+
+## GitHub Pages and portable project files
+
+Verified November 16, 2026. The Pages edition needs only static assets; it runs
+preview in a browser worker and bundles the same Java generators and templates
+used by the local edition.
+
+- All **89 automated tests** passed. New checks compare browser curve geometry
+  to both pinned JVM libraries, preserve marker ordering and continuous motion,
+  enforce browser processing limits, and exercise draft recovery/conflicts.
+  Browser-generated Java bundles match the local bundles byte for byte for
+  both backends and mixed mechanism configurations.
+- All **15 local Chrome scenarios** and **four Pages Chrome scenarios** passed.
+  Pages checks cover the repository subpath, preview and marker playback,
+  editing, download/reopen, refresh recovery, both Java exports, blocked storage,
+  damaged drafts, concurrent tabs, oversized files, no API requests and a
+  320-pixel layout. Rebuilding a project now remounts the playback slider so
+  native range clamping cannot leave React's displayed time stale.
+- TypeScript and both local/static builds passed. The Pages artifact contains
+  five files totaling about **570 KB**, including root `index.html`, with no
+  symlinks, API endpoints, Node runtime dependencies, credentials or local
+  personal/device identifiers detected in the artifact/publication scan.
+- GitHub accepted public Pages hosting with HTTPS while the repository remained
+  private. The workflow uploads only `dist/`, uses verified action pins, and
+  limits deployment to `main` with deployment-only write/identity permissions.
+
+Online timing is explicitly estimated. Pedro curve sampling matches the checked
+library geometry; Road Runner quintic geometry is sampled with an approximate
+arc-distance lookup. Use the local app for real-library preview and Road Runner
+motion profiles. Project data remains in browser storage or downloaded files;
+browser drafts are not cloud backups. See [hosting requirements](hosting.md).
