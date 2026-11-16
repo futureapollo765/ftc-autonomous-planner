@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha256'
 import { bytesToHex } from '@noble/hashes/utils'
 import {
-  countsPerWheelRevolution, HUB_AXIS, physicalDriveDimensions, STANDARD_ROLLERS, trackingWheelOffset,
+  countsPerWheelRevolution, HUB_AXIS, physicalDriveDimensions, STANDARD_ROLLERS, trackingWheelOffset, trackingWheelInPerTick, trackingWheelCondition, TRACKING_WHEEL_MIN_CONDITION,
 } from '../geometry/index.ts'
 import {
   CALIBRATION_KEYS, KINEMATICS_KEYS, projectSchema, WHEEL_ROLES,
@@ -46,7 +46,18 @@ export function parseProject(source: string): Project {
   }
   const parsed = projectSchema.safeParse(input)
   if (!parsed.success) throw new ProjectFormatError(structuralIssues(parsed.error.issues))
-  return parsed.data
+  return normalizeTrackingWheelOffsets(parsed.data)
+}
+
+// signedOffset is a derived legacy cache. Recompute it at every persistence/hash boundary
+// so edits from the CLI, imported files, and the inspector all use the same geometry.
+export function normalizeTrackingWheelOffsets(project: Project): Project {
+  const pods = project.robot.localization.pods.map(pod => {
+    const signedOffset = trackingWheelOffset(pod, project.robot.geometry.poseOrigin)
+    // Preserve a serializable editable state when extreme finite inputs overflow the formula.
+    return { ...pod, signedOffset: Number.isFinite(signedOffset) ? signedOffset : pod.signedOffset }
+  })
+  return { ...project, robot: { ...project.robot, localization: { ...project.robot.localization, pods } } }
 }
 
 function ordered(value: unknown): unknown {
@@ -62,7 +73,7 @@ export function canonicalJson(value: unknown, indentation?: number): string {
 }
 
 export function serializeProject(project: Project): string {
-  return canonicalJson(projectSchema.parse(project), 2) + '\n'
+  return canonicalJson(normalizeTrackingWheelOffsets(projectSchema.parse(project)), 2) + '\n'
 }
 
 function hash(value: unknown): string {
@@ -70,16 +81,16 @@ function hash(value: unknown): string {
 }
 
 export function projectHash(project: Project): string {
-  return hash(project)
+  return hash(normalizeTrackingWheelOffsets(project))
 }
 
 export function configurationHash(project: Project): string {
-  const { robot, calibration, limits, exportTarget } = project
+  const { robot, calibration, limits, exportTarget } = normalizeTrackingWheelOffsets(project)
   return hash({ robot, calibration, limits, exportTarget })
 }
 
 export function calibrationBasis(project: Project): string {
-  const { drive, geometry, imu, localization } = project.robot
+  const { drive, geometry, imu, localization } = normalizeTrackingWheelOffsets(project).robot
   const motors = Object.fromEntries(WHEEL_ROLES.map(role => {
     const { name, direction, encoder } = drive.motors[role]
     return [role, { name, direction, encoder }]
@@ -177,7 +188,8 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
       add(`${motorPath}.encoder`, 'Enter values that give a finite count per wheel revolution.')
     } else if (counts !== null) knownEncoderScales.push(counts)
   }
-  if (knownEncoderScales.some(counts => Math.abs(counts - knownEncoderScales[0]) > placementTolerance)) {
+  if (localization.type === 'drive-encoders'
+    && knownEncoderScales.some(counts => Math.abs(counts - knownEncoderScales[0]) > placementTolerance)) {
     compatible('robot.drive.motors', 'Use the same decoded encoder counts per wheel revolution at every corner for the shared in/tick scale.')
   }
 
@@ -186,19 +198,34 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
     add('robot.imu.usbFacing', 'Choose a direction perpendicular to the logo-facing direction.')
   }
 
-  if (localization.type !== 'drive-encoders') {
-    add('robot.localization.type', 'Two-pod geometry is for configuration review. Choose drive encoders plus IMU to export.',
-      purpose === 'export' ? 'error' : 'warning')
-    if (localization.pods.length !== 2) add('robot.localization.pods', 'Enter exactly two tracking pods.')
+  const trackingActive = localization.type !== 'drive-encoders'
+  const podSeverity = trackingActive ? 'error' : 'warning'
+  if (localization.type === 'two-pod' && localization.pods.length !== 2) {
+    add('robot.localization.pods', 'The two-pod mode requires exactly two tracking wheels. Choose tracking wheels and IMU for more wheels.')
   }
+  if (trackingActive) {
+    const condition = trackingWheelCondition(localization.pods)
+    if (!Number.isFinite(condition) || condition < TRACKING_WHEEL_MIN_CONDITION) {
+      add('robot.localization.pods', 'Add at least two wheels with sufficiently different rolling directions. Parallel or nearly parallel wheels cannot determine both translation axes.')
+    }
+  }
+  const podNames = new Set<string>([imu.name])
   localization.pods.forEach((pod, i) => {
     const path = `robot.localization.pods.${i}`
-    if (!deviceName(pod.name)) add(`${path}.name`, 'Enter the tracking encoder hardware-map name.')
-    positive(`${path}.diameter`, pod.diameter)
-    if (pod.countsPerRevolution !== null) positive(`${path}.countsPerRevolution`, pod.countsPerRevolution)
-    if (Math.abs(pod.signedOffset - trackingWheelOffset(pod, geometry.poseOrigin)) > placementTolerance) {
-      add(`${path}.signedOffset`, 'Update the signed offset from the pose origin, pod position and rolling direction.',
-        localization.type === 'two-pod' ? 'error' : 'warning')
+    if (!deviceName(pod.name)) add(`${path}.name`, 'Enter the tracking encoder hardware-map name.', podSeverity)
+    else if (podNames.has(pod.name)) add(`${path}.name`, 'Use a unique name for each tracking encoder, different from the IMU name.', podSeverity)
+    podNames.add(pod.name)
+    if (pod.diameter <= 0) add(`${path}.diameter`, 'Enter a wheel diameter greater than zero.', podSeverity)
+    if (pod.countsPerRevolution !== null && pod.countsPerRevolution <= 0) {
+      add(`${path}.countsPerRevolution`, 'Enter positive decoded counts per wheel revolution, including gearing.', podSeverity)
+    }
+    if (trackingActive && trackingWheelInPerTick(pod) === null) {
+      add(`${path}.countsPerRevolution`, 'Enter wheel diameter and decoded counts per wheel revolution that give a finite positive inches-per-tick scale.')
+    }
+    const x = pod.x - geometry.poseOrigin.x
+    const y = pod.y - geometry.poseOrigin.y
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(trackingWheelOffset(pod, geometry.poseOrigin))) {
+      add(`${path}.signedOffset`, 'Enter wheel offsets that give a finite rotational compensation distance.', podSeverity)
     }
   })
 

@@ -13,4 +13,15 @@ The verification machine's normal Android SDK lacked Build Tools 34.0.0. Verific
 
 Chrome required an approved launch outside the shell sandbox after a sandboxed launch aborted. Java emitted Java 8 source deprecation warnings. Android emitted upstream SDK XML/metrics warnings. These checks completed successfully.
 
-The software verification covers commanded trajectory consistency, generated compilation, and editor behavior. Motor wiring, encoder hardware polarity, calibration values, IMU mounting and physical tracking require robot testing. The example values are assumptions. The application remains limited to the documented mecanum/drive-encoder/IMU export profile. Interactive spline handles and executable tracking-pod localization remain follow-up work.
+The software verification covers commanded trajectory consistency, generated compilation, and editor behavior. Motor wiring, encoder hardware polarity, calibration values, IMU mounting and physical tracking require robot testing. The example values are assumptions. The initial checkpoint used the mecanum/drive-encoder/IMU profile. Tracking-wheel support was added in the verification update below. Interactive spline handles remain follow-up work.
+
+
+## Tracking-wheel update
+
+The inspector now supports manually added odometry wheels with editable pose-relative offsets, rolling angle, wheel diameter, decoded wheel counts, encoder polarity, and hardware-map binding. It displays the automatically derived rotational offset and wheel scale. The executable localizer supports two or more wheels with independent rolling directions and IMU heading. Legacy two-pod project files use the same compensation with exactly two wheels.
+
+- All 30 automated tests passed. Synthetic displacement and velocity tests cover pure rotations, translations, mixed motion, arbitrary wheel angles, unequal scales, reversed encoders, shifted pose origins, redundant wheels, and degenerate layouts. The emitted Java math and configuration compile and execute against the same synthetic cases.
+- All six Chrome scenarios passed, including manual pod creation, live offset derivation, parallel-direction validation, add/remove with undo/redo, save/load, active tracking-wheel preview, and the nine-file Java archive. The diagram and editing fields were visually inspected.
+- TypeScript and production build passed. Both tracking-wheel and drive-encoder bundles compiled all five generated Java classes in the pinned Android FTC fixture.
+
+Tests establish software compensation and generated-code compilation. Wheel placement measurements, encoder scaling/polarity, IMU mounting, and physical tracking still require robot validation.

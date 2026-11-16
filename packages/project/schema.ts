@@ -43,7 +43,8 @@ const pod = point.extend({
   direction: sign,
   diameter: finite,
   countsPerRevolution: finite.nullable(),
-  signedOffset: finite,
+  // Derived cache for readable legacy files. Geometry remains authoritative.
+  signedOffset: finite.default(0),
 })
 
 const calibrationValues = {
@@ -91,7 +92,7 @@ export const projectSchema = z.object({
       usbFacing: z.enum(HUB_FACINGS),
     }).strict(),
     localization: z.object({
-      type: z.enum(['drive-encoders', 'two-pod']),
+      type: z.enum(['drive-encoders', 'two-pod', 'tracking-wheels']),
       pods: z.array(pod),
     }).strict(),
   }).strict(),

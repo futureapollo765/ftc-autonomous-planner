@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
-import { configurationHash, parseProject, projectHash } from '../packages/project/index.ts';
+import { configurationHash, exampleProject, parseProject, projectHash, serializeProject } from '../packages/project/index.ts';
 
 async function canvasPoint(canvas: Locator, x: number, y: number) {
   const bounds = await canvas.boundingBox();
@@ -130,7 +130,7 @@ test('edits and plays a route, restores saved data and downloads the Java bundle
   const prefix = 'TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/';
   expect(Object.keys(files).sort()).toEqual([
     'INTEGRATION.md', 'manifest.json', 'project.ftcplan.json', 'resolved-motion.json',
-    ...['PlannedAuto.java', 'PlannedRobotConfig.java', 'PlannedRoute.java', 'PlannerMecanumDrive.java']
+    ...['PlannedAuto.java', 'PlannedRobotConfig.java', 'PlannedRoute.java', 'PlannerMecanumDrive.java', 'TrackingWheelMath.java']
       .map(filename => prefix + filename),
   ].sort());
   expect(parseProject(strFromU8(files['project.ftcplan.json']))).toEqual(project);
@@ -227,4 +227,76 @@ test('editor startup and trajectory preview contact only the local app', async (
   await page.goto('/');
   await expect(page.getByText('Road Runner trajectory preview', { exact: true })).toBeVisible();
   expect(externalRequests).toEqual([]);
+});
+
+test('manually adds odometry wheels, derives offsets, saves and exports an active localizer', async ({ page }, info) => {
+  const project = exampleProject();
+  project.robot.localization.pods = [];
+  await page.goto('/');
+  await page.getByLabel('Load project file').setInputFiles({
+    name: 'empty-odometry.ftcplan.json', mimeType: 'application/json', buffer: Buffer.from(serializeProject(project)),
+  });
+  await page.getByRole('button', { name: 'Robot inspector', exact: true }).click();
+  await page.getByRole('button', { name: 'Add odometry wheel', exact: true }).click();
+  await page.getByLabel('Odometry hardware-map name').fill('frontLeft');
+  await page.getByLabel('Odometry offset x (in)').fill('2');
+  await page.getByLabel('Odometry offset y (in)').fill('4');
+  await page.getByLabel('Odometry rolling direction (deg)').fill('30');
+  await page.getByLabel('Odometry counts per wheel rev').fill('8192');
+  await page.getByLabel('Odometry encoder direction').selectOption('-1');
+  const offset = page.getByTestId('odometry-rotation-offset');
+  await expect.poll(async () => Number(await offset.innerText())).toBeCloseTo(1 - 2 * Math.sqrt(3), 6);
+  await page.getByLabel('Pose origin x (in)').fill('1');
+  await expect.poll(async () => Number(await offset.innerText())).toBeCloseTo(0.5 - 2 * Math.sqrt(3), 6);
+  await expect(page.getByLabel('Odometry offset x (in)')).toHaveValue('1');
+  await page.getByLabel('Pose origin x (in)').fill('0');
+  await page.getByRole('button', { name: 'Add odometry wheel', exact: true }).click();
+  await page.getByLabel('Odometry counts per wheel rev').fill('4096');
+  await page.getByLabel('Odometry diameter (in)').fill('1.5');
+  await expect(offset).toHaveText('-3');
+  await page.getByRole('combobox', { name: 'Localization', exact: true }).selectOption('tracking-wheels');
+  await page.getByText(/^Motion and calibration/).click();
+  await page.getByRole('button', { name: 'Record as assumed' }).click();
+  const exportButton = page.getByRole('button', { name: /Export Java/ });
+  await expect(exportButton).toBeEnabled();
+  await page.getByLabel('Odometry rolling direction (deg)').fill('30');
+  await expect(exportButton).toBeDisabled();
+  await expect(page.locator('.validation')).toContainText(/parallel|independent|span/i);
+  await page.getByLabel('Odometry rolling direction (deg)').fill('90');
+  await page.getByRole('button', { name: 'Add odometry wheel', exact: true }).click();
+  await page.getByRole('button', { name: 'Remove wheel', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Odometry wheel 3', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Odometry wheel 3', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Redo', exact: true }).click();
+  await page.getByRole('button', { name: 'Record as assumed' }).click();
+  await expect(exportButton).toBeEnabled();
+  const saveEvent = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save project', exact: true }).click();
+  const save = await saveEvent;
+  const savedBytes = await readFile(await save.path());
+  const saved = parseProject(savedBytes.toString());
+  expect(saved.robot.localization.type).toBe('tracking-wheels');
+  expect(saved.robot.localization.pods).toHaveLength(2);
+  expect(saved.robot.localization.pods[0].signedOffset).toBeCloseTo(1 - 2 * Math.sqrt(3), 8);
+  await page.getByRole('button', { name: 'Remove wheel', exact: true }).click();
+  await page.getByLabel('Load project file').setInputFiles({name:'restored.ftcplan.json',mimeType:'application/json',buffer:savedBytes});
+  await expect(page.getByRole('button', { name: 'Odometry wheel 2', exact: true })).toBeVisible();
+  const exportEvent = page.waitForEvent('download');
+  await exportButton.click();
+  const archive = unzipSync(await readFile(await (await exportEvent).path()));
+  const prefix = 'TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/';
+  const config = strFromU8(archive[prefix + 'PlannedRobotConfig.java']);
+  expect(config).toContain('USE_TRACKING_WHEELS = true');
+  expect(config).toContain('POD_OFFSETS');
+  expect(config).toContain('frontLeft');
+  expect(archive[prefix + 'TrackingWheelMath.java']).toBeTruthy();
+  expect(JSON.parse(strFromU8(archive['manifest.json'])).projectHash).toBe(projectHash(saved));
+  await expect(page.getByText('Road Runner trajectory preview', {exact:true})).toBeVisible();
+  await page.getByText(/^Motion and calibration/).click();
+  await page.getByText('Chassis and wheels', {exact:true}).click();
+  await page.getByText('Wheel and motor', {exact:true}).click();
+  await page.locator('aside.inspector').evaluate(panel => { panel.scrollTop = 0; });
+  await page.setViewportSize({width:1440,height:1500});
+  await page.screenshot({path:info.outputPath('odometry-inspector.png'),fullPage:true});
 });

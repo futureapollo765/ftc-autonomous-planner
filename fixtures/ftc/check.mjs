@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 const pin = JSON.parse(readFileSync(new URL('./pin.json', import.meta.url), 'utf8'));
 const namespacePath = join('org', 'firstinspires', 'ftc', 'teamcode', 'ftcplan');
 const javaPath = join('TeamCode', 'src', 'main', 'java', namespacePath);
-const javaClasses = ['PlannerMecanumDrive', 'PlannedRobotConfig', 'PlannedRoute', 'PlannedAuto'];
+const requiredJavaClasses = ['PlannerMecanumDrive', 'PlannedRobotConfig', 'PlannedRoute', 'PlannedAuto'];
 
 function run(command, args, cwd, env = process.env, quiet = false) {
   const result = spawnSync(command, args, {
@@ -21,6 +21,8 @@ function run(command, args, cwd, env = process.env, quiet = false) {
 
 function checkBundle(bundleArg) {
   const bundle = resolve(bundleArg);
+  const javaClasses = [...requiredJavaClasses];
+  if (existsSync(join(bundle, javaPath, "TrackingWheelMath.java"))) javaClasses.push("TrackingWheelMath");
   for (const className of javaClasses) {
     const source = join(bundle, javaPath, `${className}.java`);
     if (!existsSync(source)) throw new Error(`Missing generated source ${source}`);

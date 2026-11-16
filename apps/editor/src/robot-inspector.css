@@ -187,3 +187,28 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.robot-pod-toolbar,
+.robot-pod-select {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-block: .8rem;
+}
+
+.robot-pod-toolbar button {
+  flex: 1 1 auto;
+  padding-inline: .5rem;
+  font-size: .8rem;
+}
+
+.robot-pod-select button {
+  flex: 0 1 auto;
+  min-width: 42px;
+}
+
+.robot-pod-metrics {
+  padding: .65rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}

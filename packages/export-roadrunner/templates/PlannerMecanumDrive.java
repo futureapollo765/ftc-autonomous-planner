@@ -69,6 +69,8 @@ final class PlannerMecanumDrive implements AutoCloseable {
     private final AccelConstraint accelerationConstraint;
     private final DcMotorEx[] motors = new DcMotorEx[4];
     private final DriveEncoder[] encoders = new DriveEncoder[4];
+    private final DriveEncoder[] podEncoders;
+    private final TrackingWheelMath trackingMath;
     private final IMU imu;
     private final VoltageSensor voltageSensor;
     private Pose2d pose;
@@ -78,6 +80,8 @@ final class PlannerMecanumDrive implements AutoCloseable {
     PlannerMecanumDrive(HardwareMap hardwareMap, Pose2d startPose) {
         validateConfig();
         pose = startPose;
+        trackingMath = USE_TRACKING_WHEELS ? new TrackingWheelMath(POD_COS, POD_SIN, POD_OFFSETS) : null;
+        podEncoders = new DriveEncoder[USE_TRACKING_WHEELS ? POD_NAMES.length : 0];
         kinematics = new MecanumKinematics(EFFECTIVE_TRACK_WIDTH, LATERAL_MULTIPLIER);
         controller = new HolonomicController(
                 AXIAL_GAIN, LATERAL_GAIN, HEADING_GAIN,
@@ -108,9 +112,22 @@ final class PlannerMecanumDrive implements AutoCloseable {
                 motor.setDirection(direction(MOTOR_DIRECTIONS[i]));
                 motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
                 motor.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
-                encoders[i] = new DriveEncoder(motor, ENCODER_DIRECTIONS[i]);
+                encoders[i] = new DriveEncoder(motor, ENCODER_DIRECTIONS[i], IN_PER_TICK);
             }
 
+            DcMotorEx[] podDevices = new DcMotorEx[podEncoders.length];
+            for (int i = 0; i < podEncoders.length; i++) {
+                DcMotorEx podDevice = hardwareMap.get(DcMotorEx.class, POD_NAMES[i]);
+                for (int previous = 0; previous < i; previous++) {
+                    if (podDevices[previous] == podDevice) {
+                        throw new IllegalArgumentException("Tracking wheel aliases resolve to one encoder: "
+                                + POD_NAMES[previous] + " and " + POD_NAMES[i]);
+                    }
+                }
+                podDevices[i] = podDevice;
+                // Encoder inputs may occupy drive motor ports. Reading a pod must not reconfigure outputs.
+                podEncoders[i] = new DriveEncoder(podDevice, POD_DIRECTIONS[i], POD_IN_PER_TICK[i]);
+            }
             imu = hardwareMap.get(IMU.class, IMU_NAME);
             RevHubOrientationOnRobot orientation = new RevHubOrientationOnRobot(
                     RevHubOrientationOnRobot.LogoFacingDirection.valueOf(LOGO_FACING),
@@ -164,24 +181,47 @@ final class PlannerMecanumDrive implements AutoCloseable {
     }
 
     void captureLocalizationBaseline() {
-        for (DriveEncoder encoder : encoders) {
+        for (DriveEncoder encoder : USE_TRACKING_WHEELS ? podEncoders : encoders) {
             encoder.captureBaseline();
         }
         lastHeading = readHeading();
     }
 
     void updatePoseEstimate() {
-        Twist2dDual<Time> wheelTwist = kinematics.forward(new MecanumKinematics.WheelIncrements<>(
-                encoders[0].read(), encoders[1].read(), encoders[2].read(), encoders[3].read()));
         Rotation2d heading = readHeading();
-        // Universal IMU yaw is CCW about +Z in both frames. Applying only the yaw delta
-        // preserves the planner's field heading at the documented starting pose.
-        pose = pose.plus(new Twist2d(wheelTwist.line.value(), heading.minus(lastHeading)));
+        double headingDelta = heading.minus(lastHeading);
+        double yawRate = readYawRate();
+        Vector2d displacement;
+        Vector2d linearVelocity;
+        if (USE_TRACKING_WHEELS) {
+            double[] distances = new double[podEncoders.length];
+            double[] speeds = new double[podEncoders.length];
+            for (int i = 0; i < podEncoders.length; i++) {
+                DualNum<Time> observation = podEncoders[i].read();
+                distances[i] = observation.get(0);
+                speeds[i] = observation.get(1);
+            }
+            double[] translation = trackingMath.solve(distances, headingDelta);
+            double[] translationVelocity = trackingMath.solve(speeds, yawRate);
+            displacement = new Vector2d(translation[0], translation[1]);
+            linearVelocity = new Vector2d(translationVelocity[0], translationVelocity[1]);
+        } else {
+            Twist2dDual<Time> wheelTwist = kinematics.forward(new MecanumKinematics.WheelIncrements<>(
+                    encoders[0].read(), encoders[1].read(), encoders[2].read(), encoders[3].read()));
+            displacement = wheelTwist.line.value();
+            linearVelocity = wheelTwist.velocity().value().linearVel;
+        }
+        // Exponential integration translates the body twist at the configured chassis origin.
+        pose = pose.plus(new Twist2d(displacement, headingDelta));
         lastHeading = heading;
+        velocity = new PoseVelocity2d(linearVelocity, yawRate);
+    }
+
+    private double readYawRate() {
+        // FTC SDK 11 converts angular rates with UnnormalizedAngleUnit. Preserve rates above pi rad/s.
         double yawRate = imu.getRobotAngularVelocity(AngleUnit.RADIANS).zRotationRate;
         if (!Double.isFinite(yawRate)) throw new IllegalStateException("Invalid IMU yaw rate");
-        Vector2d linearVelocity = wheelTwist.velocity().value().linearVel;
-        velocity = new PoseVelocity2d(linearVelocity, yawRate);
+        return yawRate;
     }
 
     private Rotation2d readHeading() {
@@ -248,8 +288,10 @@ final class PlannerMecanumDrive implements AutoCloseable {
     private static final class DriveEncoder {
         private final OverflowEncoder encoder;
         private int lastPosition;
+        private final double inPerTick;
 
-        DriveEncoder(DcMotorEx motor, int encoderDirection) {
+        DriveEncoder(DcMotorEx motor, int encoderDirection, double inPerTick) {
+            this.inPerTick = inPerTick;
             RawEncoder raw = new RawEncoder(motor);
             // RawEncoder undoes DcMotorEx's selected motor direction before applying this
             // independent sign, relative to SDK counts with the selected direction FORWARD.
@@ -265,7 +307,7 @@ final class PlannerMecanumDrive implements AutoCloseable {
             PositionVelocityPair reading = encoder.getPositionAndVelocity();
             int delta = reading.position - lastPosition;
             lastPosition = reading.position;
-            return new DualNum<Time>(new double[]{delta, reading.velocity}).times(IN_PER_TICK);
+            return new DualNum<Time>(new double[]{delta, reading.velocity}).times(inPerTick);
         }
     }
 
@@ -276,6 +318,20 @@ final class PlannerMecanumDrive implements AutoCloseable {
     }
 
     private static void validateConfig() {
+        if (USE_TRACKING_WHEELS) {
+            int count = POD_NAMES.length;
+            if (count < 2 || POD_DIRECTIONS.length != count || POD_IN_PER_TICK.length != count
+                    || POD_COS.length != count || POD_SIN.length != count || POD_OFFSETS.length != count) {
+                throw new IllegalArgumentException("Tracking wheel configuration arrays must match");
+            }
+            for (int i = 0; i < count; i++) {
+                if (POD_NAMES[i].trim().isEmpty()) throw new IllegalArgumentException("Empty tracking wheel name");
+                direction(POD_DIRECTIONS[i]);
+                if (!Double.isFinite(POD_IN_PER_TICK[i]) || POD_IN_PER_TICK[i] <= 0) {
+                    throw new IllegalArgumentException("Tracking wheel distance per tick must be finite and positive");
+                }
+            }
+        }
         for (int i = 0; i < MOTOR_NAMES.length; i++) {
             if (MOTOR_NAMES[i].trim().isEmpty()) throw new IllegalArgumentException("Empty motor name");
             direction(MOTOR_DIRECTIONS[i]);

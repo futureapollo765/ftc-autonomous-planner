@@ -11,7 +11,7 @@ Requirements are Git, Node 22.12+ (or Node 20.19+), npm, and JDK 17+ for preview
 ```sh
 git clone https://github.com/futureapollo765/ftc-autonomous-planner.git
 cd ftc-autonomous-planner
-git switch implementation/initial-planner
+git switch main
 npm ci
 npm run dev
 ```
@@ -27,11 +27,12 @@ For a production editor build, run `npm run build` followed by `npm start`. Both
 ## Use the editor
 
 1. Open **Robot inspector**. Edit body and wheel dimensions, wheel roles and rollers, motor hardware-map names and directions, encoder directions and counts, and orthogonal IMU mounting faces. The diagram and ideal wheel/encoder signs follow the current project.
-2. Enter calibrated drive values under **Motion and calibration**. Empty values mean unknown. Geometry or hardware changes mark existing calibration stale. After reviewing values, record them as assumed or measured.
-3. Open **Autonomous route**. Set the start pose, add lines, signed turns, and waits. Drag a field point or choose **Place line on field** to enter a line endpoint. Lines hold robot heading. A relative turn retains angles beyond a full revolution.
-4. The dashed geometric preview appears during edits. The matching Road Runner result replaces it after compilation. Use Play, Pause, and the timeline to inspect commanded motion.
-5. Use Save project and Open project for readable `project.ftcplan.json` files. Undo and Redo cover configuration and route changes, including file loading. Save before closing the page.
-6. Export Java downloads eight files as a ZIP. Resolve listed export errors first. The bundle contains the project, resolved motion, manifest, integration guide, and four Java sources in a dedicated `ftcplan` package.
+2. Under **Odometry wheels**, add wheels and edit their position relative to the pose origin, rolling orientation, diameter, decoded counts per wheel revolution, hardware-map name, and encoder direction. Select **Tracking wheels and IMU** to use them for localization. The signed rotational offset is computed automatically.
+3. Enter calibrated drive values under **Motion and calibration**. Empty values mean unknown. Geometry or hardware changes mark existing calibration stale. After reviewing values, record them as assumed or measured.
+4. Open **Autonomous route**. Set the start pose, add lines, signed turns, and waits. Drag a field point or choose **Place line on field** to enter a line endpoint. Lines hold robot heading. A relative turn retains angles beyond a full revolution.
+5. The dashed geometric preview appears during edits. The matching Road Runner result replaces it after compilation. Use Play, Pause, and the timeline to inspect commanded motion.
+6. Use Save project and Open project for readable `project.ftcplan.json` files. Undo and Redo cover configuration and route changes, including file loading. Save before closing the page.
+7. Export Java downloads nine files as a ZIP. Resolve listed export errors first. The bundle contains the project, resolved motion, manifest, integration guide, and five Java sources in a dedicated `ftcplan` package.
 
 The field reference has its origin at the center, +X right, +Y up, and positive counterclockwise heading. The chassis front is body +x and its left is body +y. Display units can be changed under Field & display. Project storage uses inches, radians, and seconds. Very dense grids display every Nth grid line to retain responsiveness.
 
@@ -57,7 +58,7 @@ node jvm/roadrunner-worker/worker.mjs verify out/autonomous/TeamCode/src/main/ja
 
 The browser tests use an installed Google Chrome by default. Set `FTC_PLAN_CHROME` for another compatible Chromium executable, or install the Playwright Chromium build with `npx playwright install chromium`. The unit suite includes live JVM compilation and execution of generated route code with sample-by-sample comparison against the worker.
 
-For a real Android compile, install Android SDK Platform 30 and Build Tools 34.0.0, then run the fixture. The fixture fetches the pinned template into a temporary checkout and verifies that all four generated classes compile.
+For a real Android compile, install Android SDK Platform 30 and Build Tools 34.0.0, then run the fixture. The fixture fetches the pinned template into a temporary checkout and verifies that all five generated classes compile.
 
 ```sh
 export ANDROID_HOME=/absolute/path/to/android-sdk
@@ -68,9 +69,9 @@ The pins are Road Runner core/actions 1.0.1, FTC adapter 0.1.25, FTC SDK 11.0.0,
 
 ## Current scope and next milestone
 
-Executable support is four equal-diameter mecanum wheels in an axis-aligned rectangle, a pose origin at their center, standard roller placement, drive encoders, and a universal IMU. Physical dimensions and calibrated effective parameters are separate. Hub and port fields are wiring notes. Runtime bindings use hardware-map names.
+Executable support is four equal-diameter mecanum wheels in an axis-aligned rectangle, a pose origin at their center, standard roller placement, a universal IMU, and either drive encoders or two or more tracking wheels. Tracking-wheel rolling directions must span both body axes. Positions and orientations can be arbitrary within that constraint. Physical dimensions and calibrated effective parameters are separate. Hub and port fields are wiring notes. Runtime bindings use hardware-map names.
 
-Spline steps are supported in the schema, worker, and Java generator, with numeric editing when loaded. Interactive spline handles are a follow-up. Tracking pod positions and signed offsets persist in the schema and can be inspected in the robot panel. Two-pod localization requires a future executable adapter. Unsupported schema versions, actions, and configurations produce validation errors.
+Spline steps are supported in the schema, worker, and Java generator, with numeric editing when loaded. Interactive spline handles are a follow-up. Tracking-wheel localization automatically compensates position and velocity for wheel offsets from the pose origin. The generated localizer supports arbitrary wheel orientations and per-wheel encoder scales, and uses the IMU for heading. Unsupported schema versions, actions, and configurations produce validation errors.
 
 The next milestone is interactive spline authoring with tangent handles, constrained endpoint editing, and the same backend/export parity tests. Additional drivetrains, localization adapters, Pedro, typed mechanism actions, automatic route search, and desktop packaging remain on the roadmap.
 

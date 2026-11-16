@@ -340,7 +340,7 @@ function App() {
           Mecanum ·{" "}
           {project.robot.localization.type === "drive-encoders"
             ? "drive encoders + IMU"
-            : "two-pod preview only"}{" "}
+            : "tracking wheels + IMU"}{" "}
           · Road Runner 1.0.1
         </span>
         <div className="history">

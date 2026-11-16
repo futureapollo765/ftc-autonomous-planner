@@ -9,6 +9,7 @@ import {
   validateProject,
   type Project,
 } from "../project/index.ts";
+import { trackingWheelModel } from "../geometry/index.ts";
 import { resolveProject, type ResolvedMotion } from "../planning/index.ts";
 
 const javaDirectory =
@@ -82,6 +83,20 @@ function generateConfiguration(
   add("String", "IMU_NAME", JSON.stringify(project.robot.imu.name));
   add("String", "LOGO_FACING", JSON.stringify(project.robot.imu.logoFacing));
   add("String", "USB_FACING", JSON.stringify(project.robot.imu.usbFacing));
+  const tracking = project.robot.localization.type !== "drive-encoders";
+  const pods = tracking ? trackingWheelModel(project.robot.localization.pods, project.robot.geometry.poseOrigin) : [];
+  add("boolean", "USE_TRACKING_WHEELS", String(tracking));
+  add("String[]", "POD_NAMES", `new String[]{${pods.map(pod => JSON.stringify(pod.name)).join(", ")}}`);
+  add("int[]", "POD_DIRECTIONS", `new int[]{${pods.map(pod => String(pod.direction)).join(", ")}}`);
+  const arrays = {
+    POD_IN_PER_TICK: pods.map(pod => pod.inPerTick),
+    POD_COS: pods.map(pod => pod.cos),
+    POD_SIN: pods.map(pod => pod.sin),
+    POD_OFFSETS: pods.map(pod => pod.signedOffset),
+  };
+  for (const [key, values] of Object.entries(arrays)) {
+    add("double[]", key, `new double[]{${values.map(number).join(", ")}}`);
+  }
   for (const key of CALIBRATION_KEYS) {
     const value =
       key === "effectiveTrackWidth"
@@ -142,7 +157,12 @@ export async function exportBundle(
     new URL("./templates/PlannerMecanumDrive.java", import.meta.url),
     "utf8",
   );
+  const trackingMath = await readFile(new URL("./templates/TrackingWheelMath.java", import.meta.url), "utf8");
+  const localizationGuide = project.robot.localization.type === "drive-encoders"
+    ? "The localizer uses all four drive encoders and the universal IMU."
+    : "The localizer uses the configured tracking-wheel encoders and universal IMU. Each pod's rolling direction and signed offset are derived from its position relative to the pose origin. The runtime subtracts rotational wheel travel before solving translation, for both position increments and velocity. Bind each pod to the DcMotorEx hardware-map device for its encoder port. Each pod must use its own encoder channel. A passive encoder may use a drive motor port encoder connector; bind that existing motor hardware-map name in this case. The localizer reads those devices without setting motor mode, direction, or power. Counts per revolution means decoded counts per tracking wheel revolution, including any gearing. Measure effective diameter and encoder signs on the robot.";
   return {
+    [`${javaDirectory}TrackingWheelMath.java`]: trackingMath,
     [`${javaDirectory}PlannedRoute.java`]: generateRoute(resolved.motion),
     [`${javaDirectory}PlannedRobotConfig.java`]: generateConfiguration(
       project,
@@ -165,6 +185,6 @@ export async function exportBundle(
         null,
         2,
       ) + "\n",
-    "INTEGRATION.md": `# Generated drivetrain autonomous\n\nUse the Road Runner quickstart at commit ${pins.quickstartCommit}. Copy this bundle's TeamCode directory into that checkout. The generated classes are confined to the ftcplan package.\n\nThe runtime uses hardware-map names from PlannedRobotConfig. Hub and port references remain wiring notes. Configure those names in the Robot Controller. All four drive encoders and the universal IMU are required.\n\nBefore pressing Start, place the chassis origin at (${resolved.motion.start.x}, ${resolved.motion.start.y}) inches with heading ${resolved.motion.start.heading} radians, measured counterclockwise from field +X. The OpMode sets this field pose during initialization and captures the encoder and IMU baselines on Start. Stop or failure zeros the drive outputs.\n\nCalibration provenance is **${project.calibration.provenance}**. The example values are assumptions and require robot measurement and Road Runner tuning. Feedforward uses volts, inches/second, and inches/second². Effective track width is a calibrated kinematic parameter. Encoder direction is relative to SDK motor FORWARD counts. RawEncoder removes motor direction before applying encoder direction.\n\nThe preview describes commanded motion. Physical tracking and calibration require robot testing. This export contains drivetrain actions only.\n`,
+    "INTEGRATION.md": `# Generated drivetrain autonomous\n\nUse the Road Runner quickstart at commit ${pins.quickstartCommit}. Copy this bundle's TeamCode directory into that checkout. The generated classes are confined to the ftcplan package.\n\nThe runtime uses hardware-map names from PlannedRobotConfig. Hub and port references remain wiring notes. Configure those names in the Robot Controller. ${localizationGuide}\n\nBefore pressing Start, place the chassis origin at (${resolved.motion.start.x}, ${resolved.motion.start.y}) inches with heading ${resolved.motion.start.heading} radians, measured counterclockwise from field +X. The OpMode sets this field pose during initialization and captures the encoder and IMU baselines on Start. Stop or failure zeros the drive outputs.\n\nCalibration provenance is **${project.calibration.provenance}**. The example values are assumptions and require robot measurement and Road Runner tuning. Feedforward uses volts, inches/second, and inches/second². Effective track width is a calibrated kinematic parameter. Encoder direction is relative to SDK motor FORWARD counts. RawEncoder removes motor direction before applying encoder direction.\n\nThe preview describes commanded motion. Physical tracking and calibration require robot testing. This export contains drivetrain actions only.\n`,
   };
 }

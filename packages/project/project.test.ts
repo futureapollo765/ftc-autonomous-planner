@@ -87,7 +87,7 @@ test('robot bindings and unsupported executable geometry produce actionable issu
   const paths = errors(project, 'export')
   for (const path of [
     'robot.drive.motors.backLeft.name', 'robot.imu.usbFacing', 'robot.geometry.wheels.backRight.roller',
-    'robot.geometry.poseOrigin', 'robot.localization.type',
+    'robot.geometry.poseOrigin', 'robot.localization.pods.0.countsPerRevolution',
   ]) assert.ok(paths.includes(path), path)
 })
 
@@ -99,4 +99,83 @@ test('degenerate line, zero turn, and negative wait report routine positions', (
     { type: 'wait', seconds: -1 },
   ]
   assert.deepEqual(errors(project, 'preview'), ['routine.steps.0', 'routine.steps.1.angle', 'routine.steps.2.seconds'])
+})
+
+
+test('tracking wheel offsets are derived automatically for legacy files and all hash boundaries', () => {
+  const project = exampleProject()
+  project.robot.localization.pods[0].x = 5
+  project.robot.localization.pods[0].y = -4
+  project.robot.localization.pods[0].rollingDirection = Math.PI / 2
+  project.robot.localization.pods[0].signedOffset = -999
+  const reloaded = parseProject(serializeProject(project))
+  assert.ok(Math.abs(reloaded.robot.localization.pods[0].signedOffset - 5) < 1e-12)
+  assert.equal(projectHash(reloaded), projectHash(project))
+  assert.equal(configurationHash(reloaded), configurationHash(project))
+  const legacy = JSON.parse(serializeProject(project))
+  delete legacy.robot.localization.pods[0].signedOffset
+  assert.deepEqual(parseProject(JSON.stringify(legacy)), reloaded)
+  assert.equal(project.robot.localization.pods[0].signedOffset, -999)
+})
+
+test('tracking localization validates scales, directions, names and legacy two-pod count', () => {
+  const project = exampleProject()
+  project.robot.localization.type = 'tracking-wheels'
+  for (const pod of project.robot.localization.pods) pod.countsPerRevolution = 8192
+  let active = acknowledgeCalibration(project, 'assumed')
+  assert.deepEqual(errors(active, 'export'), [])
+  active.robot.localization.pods[0].name = active.robot.drive.motors.frontLeft.name
+  active = acknowledgeCalibration(active, 'assumed')
+  assert.deepEqual(errors(active, 'export'), [])
+  active.robot.localization.pods[1].name = active.robot.localization.pods[0].name
+  assert.ok(errors(active, 'export').includes('robot.localization.pods.1.name'))
+  active.robot.localization.pods[1].name = 'imu'
+  assert.ok(errors(active, 'export').includes('robot.localization.pods.1.name'))
+  active.robot.localization.pods[1].name = 'lateral'
+  active.robot.localization.pods[1].rollingDirection = 0.001
+  assert.ok(errors(active, 'export').includes('robot.localization.pods'))
+  active.robot.localization.pods[1].rollingDirection = Math.PI / 2
+  active.robot.localization.pods[0].countsPerRevolution = null
+  assert.ok(errors(active, 'export').includes('robot.localization.pods.0.countsPerRevolution'))
+  active.robot.localization.pods[0].countsPerRevolution = 8192
+  active.robot.localization.pods.push({ ...active.robot.localization.pods[0], name: 'third' })
+  active = acknowledgeCalibration(active, 'assumed')
+  assert.deepEqual(errors(active, 'export'), [])
+  active.robot.localization.type = 'two-pod'
+  assert.ok(errors(active, 'export').includes('robot.localization.pods'))
+  active.robot.localization.pods.pop()
+  active = acknowledgeCalibration(active, 'assumed')
+  assert.deepEqual(errors(active, 'export'), [])
+})
+
+test('active tracking geometry invalidates calibration while a cached offset has no independent authority', () => {
+  const project = exampleProject()
+  project.robot.localization.type = 'tracking-wheels'
+  for (const pod of project.robot.localization.pods) pod.countsPerRevolution = 8192
+  const active = acknowledgeCalibration(project, 'measured')
+  active.robot.localization.pods[0].signedOffset = 12345
+  assert.equal(calibrationStatus(active), 'measured')
+  active.robot.localization.pods[0].y += 1
+  assert.equal(calibrationStatus(active), 'stale')
+  const acknowledged = acknowledgeCalibration(active, 'measured')
+  acknowledged.robot.localization.pods[1].direction = -1
+  assert.equal(calibrationStatus(acknowledged), 'stale')
+  project.robot.localization.type = 'drive-encoders'
+  const drive = acknowledgeCalibration(project, 'measured')
+  drive.robot.localization.pods[0].y += 1
+  assert.equal(calibrationStatus(drive), 'measured')
+})
+
+test('independent tracking scales do not require matching unused drive encoder counts', () => {
+  const project = exampleProject()
+  project.robot.drive.motors.frontLeft.encoder.countsPerMotorRev = 8192
+  project.robot.drive.motors.frontRight.encoder.countsPerMotorRev = 2000
+  assert.ok(errors(project, 'export').includes('robot.drive.motors'))
+  project.robot.localization.type = 'tracking-wheels'
+  project.robot.localization.pods[0].name = project.robot.drive.motors.frontLeft.name
+  project.robot.localization.pods[0].countsPerRevolution = 8192
+  project.robot.localization.pods[1].name = project.robot.drive.motors.frontRight.name
+  project.robot.localization.pods[1].countsPerRevolution = 2000
+  const tracking = acknowledgeCalibration(project, 'assumed')
+  assert.deepEqual(errors(tracking, 'export'), [])
 })

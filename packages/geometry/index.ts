@@ -126,6 +126,93 @@ export function trackingWheelOffset(pod: Pick<TrackingPod, 'x' | 'y' | 'rollingD
   return x * Math.sin(pod.rollingDirection) - y * Math.cos(pod.rollingDirection)
 }
 
+// Determinant of the mean direction normal matrix. Orthogonal pairs give 0.25.
+export const TRACKING_WHEEL_MIN_CONDITION = 1e-4
+
+export function trackingWheelCondition(pods: Pick<TrackingPod, 'rollingDirection'>[]): number {
+  if (pods.length < 2) return 0
+  let xx = 0
+  let xy = 0
+  let yy = 0
+  for (const pod of pods) {
+    const cosine = Math.cos(pod.rollingDirection)
+    const sine = Math.sin(pod.rollingDirection)
+    xx += cosine * cosine / pods.length
+    xy += cosine * sine / pods.length
+    yy += sine * sine / pods.length
+  }
+  return xx * yy - xy * xy
+}
+
+export function trackingWheelInPerTick(pod: Pick<TrackingPod, 'diameter' | 'countsPerRevolution'>): number | null {
+  if (pod.countsPerRevolution === null || pod.countsPerRevolution <= 0 || pod.diameter <= 0) return null
+  const scale = Math.PI * (pod.diameter / pod.countsPerRevolution)
+  return Number.isFinite(scale) && scale > 0 ? scale : null
+}
+
+export interface TrackingWheelModel {
+  name: string
+  direction: Direction
+  // Sensor position in the body frame, relative to the configured pose origin.
+  x: number
+  y: number
+  cos: number
+  sin: number
+  signedOffset: number
+  inPerTick: number
+}
+
+export function trackingWheelModel(pods: TrackingPod[], origin: Point): TrackingWheelModel[] {
+  const condition = trackingWheelCondition(pods)
+  if (!Number.isFinite(condition) || condition < TRACKING_WHEEL_MIN_CONDITION) {
+    throw new Error('Use at least two tracking wheels with sufficiently different rolling directions.')
+  }
+  return pods.map(pod => {
+    const inPerTick = trackingWheelInPerTick(pod)
+    const position = chassisToBody(pod, origin)
+    const signedOffset = trackingWheelOffset(pod, origin)
+    if (inPerTick === null || !Number.isFinite(position.x) || !Number.isFinite(position.y)
+      || !Number.isFinite(signedOffset)) {
+      throw new Error(`Tracking wheel ${pod.name} requires finite geometry and positive decoded counts per wheel revolution.`)
+    }
+    return {
+      name: pod.name, direction: pod.direction, ...position,
+      cos: Math.cos(pod.rollingDirection), sin: Math.sin(pod.rollingDirection), signedOffset, inPerTick,
+    }
+  })
+}
+
+// Encoders supply decoded tick changes relative to SDK motor FORWARD. Each independent
+// sign is applied once here. The same solve applies to velocities using ticks/s and rad/s.
+export function solveTrackingWheelMotion(
+  pods: TrackingPod[], origin: Point, rawTickDeltas: number[], yawDelta: number,
+): Point {
+  const model = trackingWheelModel(pods, origin)
+  if (model.length !== rawTickDeltas.length || !Number.isFinite(yawDelta)
+    || rawTickDeltas.some(value => !Number.isFinite(value))) {
+    throw new Error('Provide one finite tick change per tracking wheel and a finite IMU yaw change.')
+  }
+  let xx = 0
+  let xy = 0
+  let yy = 0
+  let rhsX = 0
+  let rhsY = 0
+  model.forEach((wheel, index) => {
+    const distance = rawTickDeltas[index] * wheel.direction * wheel.inPerTick
+    const translation = distance - wheel.signedOffset * yawDelta
+    xx += wheel.cos * wheel.cos / model.length
+    xy += wheel.cos * wheel.sin / model.length
+    yy += wheel.sin * wheel.sin / model.length
+    rhsX += wheel.cos * translation / model.length
+    rhsY += wheel.sin * translation / model.length
+  })
+  const determinant = xx * yy - xy * xy
+  const x = (yy * rhsX - xy * rhsY) / determinant
+  const y = (xx * rhsY - xy * rhsX) / determinant
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Tracking wheel motion exceeds the finite numeric range.')
+  return { x, y }
+}
+
 export function countsPerWheelRevolution(encoder: Project['robot']['drive']['motors'][WheelRole]['encoder']): number | null {
   const { countsPerMotorRev, motorRevolutionsPerWheelRevolution } = encoder
   return countsPerMotorRev === null || motorRevolutionsPerWheelRevolution === null
