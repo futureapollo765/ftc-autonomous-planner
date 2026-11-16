@@ -1,0 +1,112 @@
+import {
+  configurationHash,
+  projectHash,
+  validateProject,
+  type Project,
+} from "../project/index.ts";
+
+export type Sample = { time: number; x: number; y: number; heading: number };
+export type Operation =
+  | { type: "line"; x: number; y: number; tangent: number }
+  | {
+      type: "spline";
+      x: number;
+      y: number;
+      startTangent: number;
+      endTangent: number;
+    }
+  | { type: "turn"; angle: number }
+  | { type: "wait"; seconds: number };
+export type ResolvedMotion = {
+  units: { distance: "inches"; angle: "radians"; time: "seconds" };
+  start: Project["routine"]["start"];
+  constraints: Project["limits"] & {
+    effectiveTrackWidth: number;
+    lateralMultiplier: number;
+  };
+  operations: Operation[];
+};
+export type CompilationRequest = {
+  projectRevision: string;
+  configurationRevision: string;
+  motion: ResolvedMotion;
+};
+export type MotionPhase = {
+  type: "trajectory" | "turn" | "wait";
+  startTime: number;
+  endTime: number;
+};
+export type CompilationResult = {
+  projectRevision: string;
+  configurationRevision: string;
+  duration: number;
+  samples: Sample[];
+  phases: MotionPhase[];
+};
+
+export function resolveProject(project: Project): CompilationRequest {
+  const errors = validateProject(project, "preview").filter(
+    (issue) => issue.severity === "error",
+  );
+  if (errors.length)
+    throw new Error(
+      errors.map((issue) => `${issue.path} — ${issue.message}`).join("\n"),
+    );
+  let previous = project.routine.start;
+  const operations: Operation[] = project.routine.steps.map((step) => {
+    if (step.type === "line") {
+      // JSON saves either signed zero as 0. Resolve its geometric tangent consistently.
+      const deltaY = step.y - previous.y;
+      const tangent = Math.atan2(deltaY === 0 ? 0 : deltaY, step.x - previous.x);
+      previous = { ...previous, x: step.x, y: step.y };
+      return { ...step, tangent };
+    }
+    if (step.type === "spline")
+      previous = { ...previous, x: step.x, y: step.y };
+    if (step.type === "turn")
+      previous = { ...previous, heading: previous.heading + step.angle };
+    return { ...step };
+  });
+  return {
+    projectRevision: projectHash(project),
+    configurationRevision: configurationHash(project),
+    motion: {
+      units: { distance: "inches", angle: "radians", time: "seconds" },
+      start: { ...project.routine.start },
+      constraints: {
+        ...project.limits,
+        effectiveTrackWidth: project.calibration.effectiveTrackWidth!,
+        lateralMultiplier:
+          project.calibration.inPerTick! /
+          project.calibration.lateralInPerTick!,
+      },
+      operations,
+    },
+  };
+}
+
+export function matchingResult(
+  request: CompilationRequest,
+  result: Pick<CompilationResult, "projectRevision" | "configurationRevision">,
+): boolean {
+  return (
+    request.projectRevision === result.projectRevision &&
+    request.configurationRevision === result.configurationRevision
+  );
+}
+
+export function poseAt(samples: Sample[], time: number): Sample | undefined {
+  if (!samples.length) return undefined;
+  const index = samples.findIndex((point) => point.time >= time);
+  if (index === -1) return samples[samples.length - 1];
+  if (index === 0) return samples[0];
+  const a = samples[index - 1],
+    b = samples[index];
+  const fraction = b.time === a.time ? 1 : (time - a.time) / (b.time - a.time);
+  return {
+    time,
+    x: a.x + (b.x - a.x) * fraction,
+    y: a.y + (b.y - a.y) * fraction,
+    heading: a.heading + (b.heading - a.heading) * fraction,
+  };
+}

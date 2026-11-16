@@ -240,10 +240,13 @@ public final class RouteWorker {
             Pose2d startPose = pose;
             double startHeading = heading;
             for (int i = 1; i <= intervals; i++) {
-                double elapsed = profileDuration * i / intervals;
+                double elapsed = profileDuration * (i / (double) intervals);
                 pose = profile.sample(elapsed, startPose);
                 heading = profile.heading(elapsed, startHeading, pose);
-                samples.add(sampleAt(time + elapsed, pose, heading));
+                double sampleTime = time + elapsed;
+                if (sampleTime > samples.get(samples.size() - 1).time) {
+                    samples.add(sampleAt(sampleTime, pose, heading));
+                }
             }
             phases.add(new Phase(profile.type(), time, time + profileDuration));
             time += profileDuration;

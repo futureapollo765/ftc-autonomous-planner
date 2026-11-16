@@ -2,6 +2,11 @@
   "projectRevision": "desktop-proof",
   "configurationRevision": "assumed-example-constraints",
   "motion": {
+    "units": {
+      "distance": "inches",
+      "angle": "radians",
+      "time": "seconds"
+    },
     "start": {
       "x": -24,
       "y": 5,
