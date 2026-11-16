@@ -12,6 +12,7 @@ export async function bridge(
 ) {
   if (!request.url?.startsWith("/api/")) return next();
   response.setHeader("Content-Type", "application/json");
+  response.setHeader("Cache-Control", "no-store");
   const reply = (status: number, result: unknown) => {
     response.statusCode = status;
     response.end(JSON.stringify(result));

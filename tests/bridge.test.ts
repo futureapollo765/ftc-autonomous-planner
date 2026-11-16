@@ -20,6 +20,7 @@ test('local bridge preserves UTF-8 project data split between request chunks', a
     const split = body.indexOf(Buffer.from('机')) + 1;
     const bundle = await new Promise<Record<string, string>>((resolve, reject) => {
       const outgoing = request({ hostname: '127.0.0.1', port: address.port, path: '/api/export', method: 'POST', headers: { 'Content-Type': 'application/json' } }, response => {
+        assert.equal(response.headers['cache-control'], 'no-store');
         let output = '';
         response.setEncoding('utf8');
         response.on('data', chunk => { output += chunk; });

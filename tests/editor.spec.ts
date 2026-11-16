@@ -42,7 +42,7 @@ test('robot inspector updates wheel signs, checks hardware, and tracks calibrati
 
   await page.getByText('Hardware bindings', { exact: true }).click();
   await page.getByLabel('USB ports face').selectOption('DOWN');
-  await expect(page.getByText(/Choose a direction perpendicular to the logo-facing direction/)).toBeVisible();
+  await expect(page.locator('.validation').getByText(/Choose a direction perpendicular to the logo-facing direction/)).toBeVisible();
   await expect(page.getByText('Geometric preview', { exact: true })).toBeVisible();
   await page.getByLabel('USB ports face').selectOption('FORWARD');
   await page.getByText(/^Motion and calibration/).click();
@@ -216,4 +216,15 @@ test('field point placement works at a compact viewport width', async ({ page })
   await expect.poll(async () => Number(await targetY.inputValue())).toBeCloseTo(-6, 0);
   await expect(page.getByText('Road Runner trajectory preview', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(680);
+});
+
+test('editor startup and trajectory preview contact only the local app', async ({ page, baseURL }) => {
+  const externalRequests: string[] = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.origin !== new URL(baseURL!).origin) externalRequests.push(url.origin);
+  });
+  await page.goto('/');
+  await expect(page.getByText('Road Runner trajectory preview', { exact: true })).toBeVisible();
+  expect(externalRequests).toEqual([]);
 });
