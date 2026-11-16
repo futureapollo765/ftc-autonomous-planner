@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { zipSync, strToU8, type Zippable } from "fflate";
 import {
-  exampleProject,
+  pedroExampleProject,
+  withPedroAssumptions,
+  pedroCalibrationStatus,
   parseProject,
   serializeProject,
   validateProject,
@@ -18,11 +20,12 @@ import {
   storedDistance,
 } from "../../../packages/geometry/index.ts";
 import {
-  resolveProject,
   matchingResult,
   poseAt,
   type CompilationResult,
 } from "../../../packages/planning/index.ts";
+import { resolveForBackend } from "../../../packages/planning/select.ts";
+import { moveRoutePoint, smoothBezierJoin } from "../../../packages/geometry/curves.ts";
 import { RobotInspector } from "./RobotInspector.tsx";
 import { Field } from "./Field.tsx";
 import "./style.css";
@@ -44,20 +47,21 @@ function NumberField({
   value: number;
   onChange: (value: number) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{text:string; value:number} | null>(null);
+  const currentDraft = draft && Math.abs(draft.value - value) < 1e-12 * Math.max(1, Math.abs(value));
   return (
     <label className="field">
       {label}
       <input
         type="number"
         step="any"
-        value={draft ?? Number(value.toFixed(4))}
-        onFocus={() => setDraft(String(Number(value.toFixed(4))))}
+        value={currentDraft ? draft.text : Number(value.toFixed(4))}
+        onFocus={() => setDraft({text:String(Number(value.toFixed(4))), value})}
         onBlur={() => setDraft(null)}
         onChange={(event) => {
-          setDraft(event.target.value);
-          if (Number.isFinite(event.target.valueAsNumber))
-            onChange(event.target.valueAsNumber);
+          const next = event.target.valueAsNumber;
+          setDraft({text:event.target.value, value:Number.isFinite(next) ? next : value});
+          if (Number.isFinite(next)) onChange(next);
         }}
       />
     </label>
@@ -69,12 +73,14 @@ function App() {
     past: Project[];
     present: Project;
     future: Project[];
-  }>({ past: [], present: exampleProject(), future: [] });
+  }>({ past: [], present: pedroExampleProject(), future: [] });
   const project = history.present;
+  const isPedro = project.exportTarget === "pedro-3.0";
+  const previewLabel = isPedro ? "Pedro path preview" : "Road Runner trajectory preview";
   const [tab, setTab] = useState<"route" | "robot">("route");
   const [selected, setSelected] = useState(-1);
   const [result, setResult] = useState<CompilationResult>();
-  const [status, setStatus] = useState("Compiling Road Runner trajectory…");
+  const [status, setStatus] = useState("Compiling motion preview…");
   const [message, setMessage] = useState("");
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -82,10 +88,13 @@ function App() {
   const revision = projectHash(project);
   const generation = useRef(0);
   const loadInput = useRef<HTMLInputElement>(null);
-  const issues = validateProject(project, "export");
-  const errors = issues.filter((issue) => issue.severity === "error");
   const currentResult =
     result?.projectRevision === revision ? result : undefined;
+  const issues = [
+    ...validateProject(project, "export"),
+    ...(currentResult?.warnings ?? []).map(message => ({ severity: 'warning' as const, path: 'preview', message })),
+  ];
+  const errors = issues.filter((issue) => issue.severity === "error");
   const pose =
     poseAt(currentResult?.samples ?? [], time) ?? project.routine.start;
   const change = (mutate: (draft: Project) => void) => {
@@ -158,12 +167,12 @@ function App() {
     setTime(0);
     let request;
     try {
-      request = resolveProject(project);
+      request = resolveForBackend(project);
     } catch (error) {
       setStatus(String(error));
       return;
     }
-    setStatus("Compiling Road Runner trajectory…");
+    setStatus("Compiling motion preview…");
     const timer = setTimeout(async () => {
       try {
         const response = await fetch("/api/preview", {
@@ -176,7 +185,7 @@ function App() {
         if (!response.ok) throw new Error(value.error);
         if (token === generation.current && matchingResult(request, value)) {
           setResult(value);
-          setStatus("Road Runner trajectory preview");
+          setStatus(previewLabel);
         }
       } catch (error) {
         if (!controller.signal.aborted && token === generation.current)
@@ -230,8 +239,12 @@ function App() {
   const positionAtEnd = () => {
     let point = { ...project.routine.start };
     for (const step of project.routine.steps) {
-      if (step.type === "line" || step.type === "spline")
+      if (step.type === "line" || step.type === "spline" || step.type === "bezier")
         point = { ...point, x: step.x, y: step.y };
+      if (step.type === "bezier") {
+        if (step.headingMode === 'linear' && step.endHeading !== undefined) point.heading=step.endHeading;
+        if (step.headingMode === 'tangent') point.heading=Math.atan2(step.y-step.control2.y,step.x-step.control2.x);
+      }
       if (step.type === "turn") point.heading += step.angle;
     }
     return point;
@@ -262,7 +275,7 @@ function App() {
         "application/zip",
       );
       setMessage(
-        "Java bundle exported. See INTEGRATION.md for the pinned FTC template.",
+        "Java bundle exported. See INTEGRATION.md for the pinned FTC template and tuning requirements.",
       );
     } catch (error) {
       setMessage(String(error));
@@ -341,7 +354,7 @@ function App() {
           {project.robot.localization.type === "drive-encoders"
             ? "drive encoders + IMU"
             : "tracking wheels + IMU"}{" "}
-          · Road Runner 1.0.1
+          · {isPedro ? "Pedro 3.0.2" : "Road Runner 1.0.1"}
         </span>
         <div className="history">
           <button disabled={!history.past.length} onClick={undo}>
@@ -372,6 +385,11 @@ function App() {
             <RobotInspector project={project} onChange={change} />
           ) : (
             <>
+              <section className="section"><label className="field">Motion library<select aria-label="Motion library" value={project.exportTarget} onChange={event=>{
+                const target = event.target.value as Project['exportTarget'];
+                change(draft=>{draft.exportTarget=target;if(target==='pedro-3.0'&&!draft.pedroCalibration)draft.pedroCalibration=withPedroAssumptions(draft).pedroCalibration;});
+                if(target==='pedro-3.0')setMessage('Pedro uses its own tuning. Review example assumptions in Robot inspector. Legacy spline tangents convert to cubic Bezier handles.');
+              }}><option value="pedro-3.0">Pedro 3.0.2</option><option value="roadrunner-1.0">Road Runner 1.0.1</option></select></label></section>
               <section className="section">
                 <div className="section-title">
                   <h2>Starting pose</h2>
@@ -388,10 +406,7 @@ function App() {
                     value={distance(project.routine.start.x)}
                     onChange={(value) =>
                       change((draft) => {
-                        draft.routine.start.x = storedDistance(
-                          value,
-                          project.ui.distanceUnit,
-                        );
+                        moveRoutePoint(draft, -1, storedDistance(value, project.ui.distanceUnit), draft.routine.start.y);
                       })
                     }
                   />
@@ -400,10 +415,7 @@ function App() {
                     value={distance(project.routine.start.y)}
                     onChange={(value) =>
                       change((draft) => {
-                        draft.routine.start.y = storedDistance(
-                          value,
-                          project.ui.distanceUnit,
-                        );
+                        moveRoutePoint(draft, -1, draft.routine.start.x, storedDistance(value, project.ui.distanceUnit));
                       })
                     }
                   />
@@ -446,9 +458,9 @@ function App() {
                             ? "Turn in place"
                             : item.type === "wait"
                               ? "Wait"
-                              : "Spline"}
+                              : item.type === "bezier" ? "Bezier curve" : "Spline"}
                         <small>
-                          {item.type === "line" || item.type === "spline"
+                          {item.type === "line" || item.type === "spline" || item.type === "bezier"
                             ? `${distance(item.x).toFixed(1)}, ${distance(item.y).toFixed(1)} ${project.ui.distanceUnit}`
                             : item.type === "turn"
                               ? `${angle(item.angle).toFixed(1)} ${project.ui.angleUnit}`
@@ -460,6 +472,12 @@ function App() {
                   ))}
                 </div>
                 <div className="add-actions">
+                  {isPedro && <button onClick={()=>{
+                    const end=positionAtEnd();
+                    const relative=(forward:number,left:number)=>({x:end.x+forward*Math.cos(end.heading)-left*Math.sin(end.heading),y:end.y+forward*Math.sin(end.heading)+left*Math.cos(end.heading)});
+                    add({type:'bezier',...relative(36,24),control1:relative(12,0),control2:relative(24,24),headingMode:'constant'});
+                    setHistory(state=>{const present=structuredClone(state.present);smoothBezierJoin(present,present.routine.steps.length-1);return {...state,present};});
+                  }}>+ Bezier</button>}
                   <button
                     onClick={() => {
                       const end = positionAtEnd();
@@ -498,7 +516,7 @@ function App() {
                     </button>
                   </div>
                   <div className="fields">
-                    {(step.type === "line" || step.type === "spline") &&
+                    {(step.type === "line" || step.type === "spline" || step.type === "bezier") &&
                       (["x", "y"] as const).map((axis) => (
                         <NumberField
                           key={axis}
@@ -509,16 +527,19 @@ function App() {
                               const item = draft.routine.steps[selected];
                               if (
                                 item.type === "line" ||
-                                item.type === "spline"
+                                item.type === "spline" || item.type === "bezier"
                               )
-                                item[axis] = storedDistance(
-                                  value,
-                                  project.ui.distanceUnit,
-                                );
+                                moveRoutePoint(draft,selected,axis==='x'?storedDistance(value,project.ui.distanceUnit):item.x,axis==='y'?storedDistance(value,project.ui.distanceUnit):item.y);
                             })
                           }
                         />
                       ))}
+                    {step.type === 'bezier' && <>
+                      {(['control1','control2'] as const).flatMap((control,ci)=>(['x','y'] as const).map(axis=><NumberField key={control+axis} label={`Control ${ci+1} ${axis.toUpperCase()} (${project.ui.distanceUnit})`} value={distance(step[control][axis])} onChange={value=>change(draft=>{const item=draft.routine.steps[selected];if(item.type==='bezier')item[control][axis]=storedDistance(value,project.ui.distanceUnit);})}/>))}
+                      <label className="field">Heading interpolation<select aria-label="Heading interpolation" value={step.headingMode} onChange={event=>change(draft=>{const item=draft.routine.steps[selected];if(item.type==='bezier'){item.headingMode=event.target.value as typeof item.headingMode;if(item.headingMode==='linear'&&item.endHeading===undefined)item.endHeading=draft.routine.start.heading;}})}><option value="constant">Constant</option><option value="linear">Linear</option><option value="tangent">Tangent</option></select></label>
+                      {step.headingMode==='linear'&&<NumberField label={`End heading (${project.ui.angleUnit})`} value={angle(step.endHeading??0)} onChange={value=>change(draft=>{const item=draft.routine.steps[selected];if(item.type==='bezier')item.endHeading=storedAngle(value,project.ui.angleUnit);})}/>}
+                      <button onClick={()=>change(draft=>smoothBezierJoin(draft,selected))}>Smooth join</button>
+                    </>}
                     {step.type === "turn" && (
                       <NumberField
                         label={`Turn angle (${project.ui.angleUnit})`}
@@ -576,6 +597,7 @@ function App() {
               )}
               <details className="section">
                 <summary>Field & display</summary>
+                <label className="field">Field map<select aria-label="Field map" value={project.field.layout??'grid'} onChange={event=>change(draft=>{draft.field.layout=event.target.value as 'grid'|'biobuzz-2026';if(draft.field.layout==='biobuzz-2026'){draft.field.width=144;draft.field.height=144;}})}><option value="biobuzz-2026">BIOBUZZ 2026–27 schematic</option><option value="grid">Plain grid</option></select></label>
                 <div className="fields">
                   {(["width", "height", "grid"] as const).map((key) => (
                     <NumberField
@@ -657,25 +679,14 @@ function App() {
               });
               setAdding(false);
             }}
-            onMove={(index, x, y) =>
-              change((draft) => {
-                if (index === -1) {
-                  draft.routine.start.x = x;
-                  draft.routine.start.y = y;
-                } else {
-                  const item = draft.routine.steps[index];
-                  if (item.type === "line" || item.type === "spline") {
-                    item.x = x;
-                    item.y = y;
-                  }
-                }
-              })
-            }
+            onMove={(index,x,y)=>change(draft=>moveRoutePoint(draft,index,x,y))}
+            onControlMove={(index,control,x,y)=>change(draft=>{const item=draft.routine.steps[index];if(item.type==='bezier')item[control]={x,y};})}
           />
           <div className="canvas-caption">
-            <span>Drag a point to edit its position</span>
-            <span>Calibration {calibrationStatus(project)}</span>
+            <span>{isPedro ? 'Drag endpoints or square C1/C2 curve handles' : 'Drag a point to edit its position'}</span>
+            <span>Calibration {isPedro ? pedroCalibrationStatus(project) : calibrationStatus(project)}</span>
           </div>
+          {project.field.layout === 'biobuzz-2026' && <p className="muted">BIOBUZZ schematic · Review clearance on the physical field. No automatic obstacle avoidance.</p>}
           <div className="playback">
             <button
               className="play-button"
@@ -711,12 +722,12 @@ function App() {
             <div>
               <strong>
                 {currentResult
-                  ? "Road Runner trajectory preview"
+                  ? previewLabel
                   : "Geometric preview"}
               </strong>
               <small>
                 {currentResult
-                  ? "Commanded timing · physical tracking requires robot testing"
+                  ? (isPedro ? "Estimated playback timing · Pedro controls motion on the robot" : "Commanded timing · physical tracking requires robot testing")
                   : status}
               </small>
             </div>
@@ -741,7 +752,7 @@ function App() {
             <summary>
               {errors.length
                 ? `${errors.length} issue${errors.length === 1 ? "" : "s"} to resolve before export`
-                : "Example calibration assumptions"}{" "}
+                : "Configuration and path notes"}{" "}
               · {issues.length} message{issues.length === 1 ? "" : "s"}
             </summary>
             <ul>

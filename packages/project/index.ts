@@ -4,9 +4,10 @@ import {
   countsPerWheelRevolution, HUB_AXIS, physicalDriveDimensions, STANDARD_ROLLERS, trackingWheelOffset, trackingWheelInPerTick, trackingWheelCondition, TRACKING_WHEEL_MIN_CONDITION,
 } from '../geometry/index.ts'
 import {
-  CALIBRATION_KEYS, KINEMATICS_KEYS, projectSchema, WHEEL_ROLES,
+  CALIBRATION_KEYS, KINEMATICS_KEYS, PEDRO_CALIBRATION_KEYS, projectSchema, WHEEL_ROLES,
 } from './schema.ts'
 import type { Calibration, Point, Project } from './schema.ts'
+import { cubicStationaryParameter } from '../geometry/curves.ts'
 
 export * from './schema.ts'
 
@@ -85,8 +86,8 @@ export function projectHash(project: Project): string {
 }
 
 export function configurationHash(project: Project): string {
-  const { robot, calibration, limits, exportTarget } = normalizeTrackingWheelOffsets(project)
-  return hash({ robot, calibration, limits, exportTarget })
+  const { robot, calibration, pedroCalibration, limits, exportTarget } = normalizeTrackingWheelOffsets(project)
+  return hash({ robot, calibration, ...(pedroCalibration ? {pedroCalibration} : {}), limits, exportTarget })
 }
 
 export function calibrationBasis(project: Project): string {
@@ -139,13 +140,13 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
     add('robot.geometry.poseOrigin', 'Place the pose origin inside the chassis footprint.')
   }
   if (Math.hypot(geometry.poseOrigin.x - center.x, geometry.poseOrigin.y - center.y) > placementTolerance) {
-    compatible('robot.geometry.poseOrigin', 'Road Runner mecanum requires the pose origin at the center of the four wheel positions.')
+    compatible('robot.geometry.poseOrigin', 'Mecanum localization requires the pose origin at the center of the four wheel positions.')
   }
   const edgeMisalignment = [
     frontLeft.x - frontRight.x, backLeft.x - backRight.x, frontLeft.y - backLeft.y, frontRight.y - backRight.y,
   ]
   if (edgeMisalignment.some(offset => Math.abs(offset) > placementTolerance)) {
-    compatible('robot.geometry.wheels', 'Place the wheel centers at the four corners of a rectangle aligned with the chassis axes for Road Runner mecanum.')
+    compatible('robot.geometry.wheels', 'Place the wheel centers at the four corners of a rectangle aligned with the chassis axes for the mecanum drivetrain.')
   }
 
   const names = new Set<string>()
@@ -164,7 +165,7 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
     const motorPath = `robot.drive.motors.${role}`
     positive(`${wheelPath}.diameter`, wheel.diameter)
     if (Math.abs(wheel.diameter - frontLeft.diameter) > placementTolerance) {
-      compatible(`${wheelPath}.diameter`, 'Road Runner mecanum uses four wheels of the same diameter.')
+      compatible(`${wheelPath}.diameter`, 'The mecanum drivetrain uses four wheels of the same diameter.')
     }
     if (wheel.roller !== STANDARD_ROLLERS[role]) {
       compatible(`${wheelPath}.roller`, `Use the ${STANDARD_ROLLERS[role]} axle slope at this corner for the supported mecanum roller pattern.`)
@@ -240,19 +241,23 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
   positive('field.height', field.height)
   positive('field.grid', field.grid)
 
+  const pedro = project.exportTarget === 'pedro-3.0'
+  const usesDriveCalibration = !pedro || localization.type === 'drive-encoders'
   const status = calibrationStatus(project)
-  if (status === 'unknown') {
+  if (usesDriveCalibration && status === 'unknown') {
     add('calibration.provenance', 'Record the calibration as assumed or measured when the values are available.',
-      purpose === 'export' ? 'error' : 'warning')
-  } else if (status === 'stale') {
+      purpose === 'export' && !pedro ? 'error' : 'warning')
+  } else if (usesDriveCalibration && status === 'stale') {
     add('calibration.basis', 'Review calibration after the geometry or hardware change, then record its provenance again.',
-      purpose === 'export' ? 'error' : 'warning')
-  } else if (status === 'assumed') {
+      purpose === 'export' && !pedro ? 'error' : 'warning')
+  } else if (usesDriveCalibration && status === 'assumed') {
     add('calibration.provenance', 'Calibration values are assumptions for software preview and build verification.', 'warning')
   }
-  const neededKeys: readonly (keyof Calibration)[] = purpose === 'export'
-    ? CALIBRATION_KEYS : purpose === 'preview' ? KINEMATICS_KEYS : []
+  const neededKeys: readonly (keyof Calibration)[] = pedro
+    ? (purpose === 'export' && localization.type === 'drive-encoders' ? ['inPerTick','lateralInPerTick'] : [])
+    : purpose === 'export' ? CALIBRATION_KEYS : purpose === 'preview' ? KINEMATICS_KEYS : []
   for (const key of CALIBRATION_KEYS) {
+    if (pedro && (!usesDriveCalibration || !['inPerTick', 'lateralInPerTick'].includes(key))) continue
     const value = calibration[key]
     const path = `calibration.${key}`
     if (value === null) {
@@ -263,10 +268,34 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
     else if (value < 0) add(path, 'Enter a nonnegative calibration value.')
   }
   const { inPerTick, lateralInPerTick } = calibration
-  if (inPerTick !== null && inPerTick > 0 && lateralInPerTick !== null && lateralInPerTick > 0) {
+  if (usesDriveCalibration && inPerTick !== null && inPerTick > 0 && lateralInPerTick !== null && lateralInPerTick > 0) {
     const lateralMultiplier = inPerTick / lateralInPerTick
     if (!Number.isFinite(lateralMultiplier) || lateralMultiplier <= 0) {
       add('calibration.lateralInPerTick', 'Enter scales that produce a finite positive forward-to-lateral scale ratio.')
+    }
+  }
+
+  if (field.layout === 'biobuzz-2026' && (field.width !== 144 || field.height !== 144)) {
+    add('field', 'BIOBUZZ schematic uses a 144 by 144 inch field. Restore these dimensions or select the plain grid.')
+  }
+  if (pedro) {
+    const tuning = project.pedroCalibration
+    if (!tuning) {
+      if (purpose === 'export') add('pedroCalibration', 'Enter Pedro calibration and record its provenance before export.')
+    } else {
+      const tuningStatus = pedroCalibrationStatus(project)
+      if (tuningStatus === 'unknown' || tuningStatus === 'stale') {
+        add('pedroCalibration', 'Review the Pedro tuning for this robot and record it as assumed or measured.', purpose === 'export' ? 'error' : 'warning')
+      } else if (tuningStatus === 'assumed') add('pedroCalibration', 'Pedro tuning values are software examples and require physical measurement and tuning.', 'warning')
+      for (const key of PEDRO_CALIBRATION_KEYS) {
+        const value = tuning[key]
+        if (value === null) { if (purpose === 'export') add(`pedroCalibration.${key}`, 'Enter a Pedro tuning value before export.'); continue }
+        if (['maxForwardVelocity','maxStrafeVelocity','forwardDeceleration','strafeDeceleration','positionTolerance','headingTolerance','velocityTolerance','pathTimeoutSeconds','forwardQuadraticBrake','strafeQuadraticBrake','headingQuadraticBrake'].includes(key)) positive(`pedroCalibration.${key}`, value)
+        else if (value < 0) add(`pedroCalibration.${key}`, 'Enter a nonnegative value.')
+      }
+    }
+    if (purpose === 'export' && localization.type === 'drive-encoders' && (status === 'stale' || status === 'unknown')) {
+      add('calibration', 'Review and record the drive encoder scales before exporting this localizer.')
     }
   }
 
@@ -278,12 +307,41 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
   }
   withinField(routine.start, 'routine.start')
   let position: Point = routine.start
+  let lastTravelTangent: number | undefined
   routine.steps.forEach((step, i) => {
     const path = `routine.steps.${i}`
+    if ('x' in step && pedro) {
+      const incoming = step.type === 'bezier' ? Math.atan2(step.control1.y-position.y,step.control1.x-position.x)
+        : step.type === 'spline' ? step.startTangent : Math.atan2(step.y-position.y,step.x-position.x)
+      if (lastTravelTangent !== undefined && Math.abs(Math.atan2(Math.sin(incoming-lastTravelTangent),Math.cos(incoming-lastTravelTangent))) > 0.05) {
+        add(path, 'Adjacent path tangents differ. Adjust curve handles or use Smooth join for a smoother transition.', 'warning')
+      }
+      lastTravelTangent = step.type === 'bezier' ? Math.atan2(step.y-step.control2.y,step.x-step.control2.x)
+        : step.type === 'spline' ? step.endTangent : incoming
+    } else if (!('x' in step)) lastTravelTangent = undefined
     switch (step.type) {
+      case 'bezier':
+        if (!pedro) compatible(path, 'Bezier control points require the Pedro backend.')
+        if (step.headingMode === 'linear' && step.endHeading === undefined) add(`${path}.endHeading`, 'Enter the final heading for linear interpolation.')
+        if (Math.hypot(step.control1.x - position.x, step.control1.y - position.y) < placementTolerance || Math.hypot(step.control2.x - step.x, step.control2.y - step.y) < placementTolerance) {
+          add(path, 'Place curve handles away from their endpoints to define nonzero tangents.')
+        }
+        if (cubicStationaryParameter(position, step.control1, step.control2, step) !== undefined) {
+          add(path, 'This curve has a stationary point or cusp. Adjust its handles so its travel tangent stays nonzero.')
+        }
+        withinField(step.control1, `${path}.control1`)
+        withinField(step.control2, `${path}.control2`)
       case 'line':
       case 'spline':
-        if (Math.hypot(step.x - position.x, step.y - position.y) < placementTolerance) {
+        if (pedro && step.type === 'spline') {
+          const handleLength = Math.hypot(step.x - position.x, step.y - position.y) / 3
+          const first = {x: position.x + Math.cos(step.startTangent) * handleLength, y: position.y + Math.sin(step.startTangent) * handleLength}
+          const second = {x: step.x - Math.cos(step.endTangent) * handleLength, y: step.y - Math.sin(step.endTangent) * handleLength}
+          if (cubicStationaryParameter(position, first, second, step) !== undefined) {
+            add(path, 'The converted Pedro curve has a stationary point or cusp. Adjust the spline tangents.')
+          }
+        }
+        if (step.type !== 'bezier' && Math.hypot(step.x - position.x, step.y - position.y) < placementTolerance) {
           add(path, 'Move this endpoint away from the preceding position.')
         }
         withinField(step, path)
@@ -370,4 +428,37 @@ export function exampleProject(): Project {
     ui: { distanceUnit: 'in', angleUnit: 'deg' },
   })
   return acknowledgeCalibration(project, 'assumed')
+}
+
+export function pedroCalibrationStatus(project: Project): CalibrationStatus {
+  const tuning = project.pedroCalibration
+  if (!tuning || tuning.provenance === 'unknown') return 'unknown'
+  return tuning.basis === calibrationBasis(project) ? tuning.provenance : 'stale'
+}
+
+export function withPedroAssumptions(project: Project): Project {
+  const next: Project = { ...project, exportTarget: 'pedro-3.0', pedroCalibration: {
+    provenance: 'assumed', basis: calibrationBasis(project),
+    maxForwardVelocity: 40, maxStrafeVelocity: 35, forwardDeceleration: 30, strafeDeceleration: 25,
+    headingP: 1.5, forwardP: 0.08, strafeP: 0.08, brakeFeedforward: 0.025, coastP: 0.02, coastFeedforward: 0.025,
+    forwardLinearBrake: 0.05, strafeLinearBrake: 0.05, forwardQuadraticBrake: 1 / 60, strafeQuadraticBrake: 0.02,
+    headingLinearBrake: 0.05, headingQuadraticBrake: 0.1,
+    positionTolerance: 1, headingTolerance: 0.03, velocityTolerance: 1, pathTimeoutSeconds: 30,
+  }}
+  return next
+}
+
+export function pedroExampleProject(): Project {
+  const project = withPedroAssumptions(exampleProject())
+  project.name = 'BIOBUZZ Pedro route'
+  project.field.layout = 'biobuzz-2026'
+  project.routine = {
+    start: {x: -48, y: -40, heading: 0},
+    steps: [
+      { type: 'bezier', x: 16, y: -40, control1: {x: -30, y: -40}, control2: {x: 0, y: -40}, headingMode: 'constant' },
+      { type: 'bezier', x: 48, y: -8, control1: {x: 32, y: -40}, control2: {x: 48, y: -32}, headingMode: 'constant' },
+      { type: 'wait', seconds: 1 },
+    ],
+  }
+  return project
 }

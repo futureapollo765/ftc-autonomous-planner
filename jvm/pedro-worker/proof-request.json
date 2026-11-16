@@ -1,0 +1,17 @@
+{
+  "backend": "pedro-3.0",
+  "projectRevision": "pedro-proof",
+  "configurationRevision": "pedro-proof-config",
+  "motion": {
+    "units": {"distance":"inches","angle":"radians","time":"seconds"},
+    "start": {"x":-48,"y":-24,"heading":0},
+    "constraints": {"maxWheelVel":30,"maxAngVel":3.141592653589793},
+    "operations": [
+      {"type":"line","start":{"x":-48,"y":-24,"heading":0},"end":{"x":-24,"y":-24,"heading":0},"controls":[],"headingMode":"constant"},
+      {"type":"bezier","start":{"x":-24,"y":-24,"heading":0},"end":{"x":24,"y":24,"heading":1.5707963267948966},"controls":[{"x":0,"y":-24},{"x":24,"y":0}],"headingMode":"linear"},
+      {"type":"turn","angle":7.2},
+      {"type":"wait","seconds":0.75},
+      {"type":"turn","angle":-8.3}
+    ]
+  }
+}

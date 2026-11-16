@@ -3,6 +3,11 @@ import { expect, test, type Locator } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { configurationHash, exampleProject, parseProject, projectHash, serializeProject } from '../packages/project/index.ts';
 
+// Preserve regression coverage for saved Road Runner projects after the default moves to Pedro.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/api/project', route => route.fulfill({ json: exampleProject() }));
+});
+
 async function canvasPoint(canvas: Locator, x: number, y: number) {
   const bounds = await canvas.boundingBox();
   if (!bounds) throw new Error('The field canvas is not visible');

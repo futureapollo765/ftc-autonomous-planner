@@ -5,7 +5,8 @@ import {
   type CompilationRequest,
   type CompilationResult,
 } from "./index.ts";
-const workerPath = fileURLToPath(
+import type { PedroCompilationRequest } from "./pedro.ts";
+const roadRunnerWorker = fileURLToPath(
   new URL("../../jvm/roadrunner-worker/worker.mjs", import.meta.url),
 );
 
@@ -43,9 +44,11 @@ function hasValidTimeline(result: CompilationResult): boolean {
 }
 
 export function compileMotion(
-  request: CompilationRequest,
+  request: CompilationRequest | PedroCompilationRequest,
   signal?: AbortSignal,
 ): Promise<CompilationResult> {
+  const workerPath = "backend" in request && request.backend === "pedro-3.0"
+    ? fileURLToPath(new URL("../../jvm/pedro-worker/worker.mjs", import.meta.url)) : roadRunnerWorker;
   return new Promise((resolve, reject) => {
     const process = spawn("node", [workerPath], {
       stdio: ["pipe", "pipe", "pipe"],
@@ -57,7 +60,7 @@ export function compileMotion(
       process.kill();
       reject(
         new Error(
-          "Road Runner worker timed out after 120 seconds. Check Java and dependency access.",
+          "Motion worker timed out after 120 seconds. Check Java and dependency access.",
         ),
       );
     }, 120_000);
@@ -78,7 +81,7 @@ export function compileMotion(
       try {
         const result = JSON.parse(output) as CompilationResult;
         if (!result || !hasValidTimeline(result))
-          throw new Error("Invalid Road Runner worker timeline.");
+          throw new Error("Invalid motion worker timeline.");
         if (!matchingResult(request, result))
           throw new Error(
             "Worker returned a stale project or configuration revision.",

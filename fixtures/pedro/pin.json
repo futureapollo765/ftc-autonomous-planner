@@ -1,0 +1,15 @@
+{
+  "quickstartUrl": "https://github.com/acmerobotics/road-runner-quickstart.git",
+  "quickstartCommit": "6e63a7792e9bb6958798bf46fc03d84765b50c51",
+  "ftcSdk": "11.0.0",
+  "androidGradlePlugin": "8.7.0",
+  "gradleWrapper": "8.9",
+  "gradleDistributionSha256": "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab",
+  "androidCompileSdk": 30,
+  "androidBuildTools": "34.0.0",
+  "javaSource": 8,
+  "verificationJavaVersion": "21.0.2",
+  "pedroCore": "3.0.2",
+  "pedroRevhub": "3.0.2",
+  "pedroSourceCommit": "cf4be31449a8963af3a7ce7951de09fd163bbb3d"
+}

@@ -40,6 +40,10 @@ export type CompilationResult = {
   projectRevision: string;
   configurationRevision: string;
   duration: number;
+  backend?: string;
+  timing?: "estimated" | "commanded";
+  warnings?: string[];
+  pathLength?: number;
   samples: Sample[];
   phases: MotionPhase[];
 };
@@ -65,6 +69,7 @@ export function resolveProject(project: Project): CompilationRequest {
       previous = { ...previous, x: step.x, y: step.y };
     if (step.type === "turn")
       previous = { ...previous, heading: previous.heading + step.angle };
+    if (step.type === "bezier") throw new Error("Bezier curves require the Pedro backend.");
     return { ...step };
   });
   return {
@@ -86,7 +91,7 @@ export function resolveProject(project: Project): CompilationRequest {
 }
 
 export function matchingResult(
-  request: CompilationRequest,
+  request: Pick<CompilationRequest, "projectRevision" | "configurationRevision">,
   result: Pick<CompilationResult, "projectRevision" | "configurationRevision">,
 ): boolean {
   return (

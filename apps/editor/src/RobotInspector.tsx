@@ -9,6 +9,7 @@ import {
 } from '../../../packages/geometry/index.ts'
 import type { IdealMotion } from '../../../packages/geometry/index.ts'
 import './robot-inspector.css'
+import { PedroSettings } from './PedroSettings.tsx'
 
 interface RobotInspectorProps {
   project: Project
@@ -36,20 +37,22 @@ interface NumberEditorProps {
 }
 
 function NumberEditor({ label, value, onValueChange, onClear }: NumberEditorProps) {
-  const [text, setText] = useState<string | null>(null)
+  const [draft, setDraft] = useState<{text:string; value:number|null} | null>(null)
+  const currentDraft = draft && (draft.value === value || (draft.value !== null && value !== null && Math.abs(draft.value - value) < 1e-12 * Math.max(1, Math.abs(value))))
   return <label className="field">
     <span>{label}</span>
     <input
       type="number"
       inputMode="decimal"
       step="any"
-      value={text ?? (value === null ? '' : displayNumber(value))}
+      value={currentDraft ? draft.text : (value === null ? '' : displayNumber(value))}
       placeholder={onClear ? 'Unknown' : undefined}
-      onFocus={() => setText(value === null ? '' : displayNumber(value))}
-      onBlur={() => setText(null)}
+      onFocus={() => setDraft({text:value === null ? '' : displayNumber(value), value})}
+      onBlur={() => setDraft(null)}
       onChange={event => {
         const { value: nextText, valueAsNumber, validity } = event.currentTarget
-        setText(nextText)
+        const cleared = !nextText && !validity.badInput && onClear
+        setDraft({text:nextText, value:Number.isFinite(valueAsNumber) ? valueAsNumber : cleared ? null : value})
         if (Number.isFinite(valueAsNumber)) onValueChange(valueAsNumber)
         else if (!nextText && !validity.badInput) onClear?.()
       }}
@@ -227,6 +230,8 @@ export function RobotInspector({ project, onChange }: RobotInspectorProps) {
   const wheelCounts = countsPerWheelRevolution(motor.encoder)
   const idealSigns = idealWheelSigns(project, motion)
   const status = calibrationStatus(project)
+  const isPedro = project.exportTarget === 'pedro-3.0'
+  const usesDriveScales = !isPedro || localization.type === 'drive-encoders'
   const podIndex = Math.min(selectedPod, Math.max(0, localization.pods.length - 1))
   const pod = localization.pods[podIndex]
   const podScale = pod ? trackingWheelInPerTick(pod) : null
@@ -484,7 +489,7 @@ export function RobotInspector({ project, onChange }: RobotInspectorProps) {
     </details>
 
     <details>
-      <summary>Motion and calibration <span className="robot-status">{status}</span></summary>
+      <summary>{isPedro ? 'Motion limits and drive scales' : 'Motion and calibration'} {usesDriveScales && <span className="robot-status">{status}</span>}</summary>
       <div className="robot-fields">
         {([
           ['maxWheelVel', 'Max wheel velocity', 's'],
@@ -492,18 +497,20 @@ export function RobotInspector({ project, onChange }: RobotInspectorProps) {
           ['maxProfileAccel', 'Max profile acceleration', 's²'],
           ['maxAngVel', 'Max angular velocity', 's'],
           ['maxAngAccel', 'Max angular acceleration', 's²'],
-        ] as const).map(([key, label, time]) => {
+        ] as const).filter(([key]) => !isPedro || key !== 'maxAngAccel').map(([key, label, time]) => {
           const angular = key === 'maxAngVel' || key === 'maxAngAccel'
           const unit = angular ? ui.angleUnit : ui.distanceUnit
-          return <NumberEditor key={key} label={`${label} (${unit}/${time})`}
+          const fieldLabel = isPedro && key === 'maxWheelVel' ? 'Nominal path speed' : isPedro && angular ? `${label} (preview estimate)` : label
+          return <NumberEditor key={key} label={`${fieldLabel} (${unit}/${time})`}
             value={angular ? toAngle(limits[key]) : toDistance(limits[key])} onValueChange={value => onChange(draft => {
               draft.limits[key] = angular ? fromAngle(value) : fromDistance(value)
             })} />
         })}
       </div>
-      <h3>Calibrated values</h3>
+      {isPedro && <p className="muted robot-note">Pedro controls actual motion from feedback. Angular limits set the playback estimate; they are not enforced by the robot follower.</p>}
+      {usesDriveScales && <><h3>{isPedro ? 'Drive encoder scales' : 'Calibrated values'}</h3>
       <div className="robot-fields">
-        {CALIBRATION_KEYS.map(key => {
+        {CALIBRATION_KEYS.filter(key => !isPedro || ['inPerTick','lateralInPerTick'].includes(key)).map(key => {
           const value = calibration[key]
           const hasDistance = key === 'inPerTick' || key === 'lateralInPerTick' || key === 'effectiveTrackWidth'
           const unit = hasDistance ? ` (${ui.distanceUnit}${key === 'effectiveTrackWidth' ? '' : '/tick'})` : ''
@@ -526,7 +533,9 @@ export function RobotInspector({ project, onChange }: RobotInspectorProps) {
       </div>
       {status === 'stale' && <p className="robot-note warning">Geometry or hardware changed. Review calibration before export.</p>}
       {status === 'assumed' && <p className="robot-note warning">These are assumed values for software verification. Measure and tune on your robot before use.</p>}
+      </>}
     </details>
+    {project.exportTarget === 'pedro-3.0' && <PedroSettings project={project} onChange={onChange} />}
   </section>
 }
 

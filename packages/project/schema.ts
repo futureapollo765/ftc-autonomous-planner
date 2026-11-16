@@ -65,8 +65,27 @@ const calibrationValues = {
 export const CALIBRATION_KEYS = Object.keys(calibrationValues) as (keyof typeof calibrationValues)[]
 export const KINEMATICS_KEYS = ['inPerTick', 'lateralInPerTick', 'effectiveTrackWidth'] as const
 
+const pedroValues = {
+  maxForwardVelocity: finite.nullable(), maxStrafeVelocity: finite.nullable(),
+  forwardDeceleration: finite.nullable(), strafeDeceleration: finite.nullable(),
+  headingP: finite.nullable(), forwardP: finite.nullable(), strafeP: finite.nullable(),
+  brakeFeedforward: finite.nullable(), coastP: finite.nullable(), coastFeedforward: finite.nullable(),
+  forwardLinearBrake: finite.nullable(), strafeLinearBrake: finite.nullable(),
+  forwardQuadraticBrake: finite.nullable(), strafeQuadraticBrake: finite.nullable(),
+  headingLinearBrake: finite.nullable(), headingQuadraticBrake: finite.nullable(),
+  positionTolerance: finite.nullable(), headingTolerance: finite.nullable(),
+  velocityTolerance: finite.nullable(), pathTimeoutSeconds: finite.nullable(),
+}
+export const PEDRO_CALIBRATION_KEYS = Object.keys(pedroValues) as (keyof typeof pedroValues)[]
+const pedroCalibration = z.object({
+  provenance: z.enum(['unknown', 'assumed', 'measured']), basis: z.string().nullable(), ...pedroValues,
+}).strict()
+
 const step = z.discriminatedUnion('type', [
   point.extend({ type: z.literal('line') }),
+  point.extend({ type: z.literal('bezier'), control1: point, control2: point,
+    headingMode: z.enum(['constant', 'linear', 'tangent']).default('constant'), endHeading: finite.optional(),
+  }),
   point.extend({ type: z.literal('spline'), startTangent: finite, endTangent: finite }),
   z.object({ type: z.literal('turn'), angle: finite }).strict(),
   z.object({ type: z.literal('wait'), seconds: finite }).strict(),
@@ -101,6 +120,7 @@ export const projectSchema = z.object({
     basis: z.string().nullable(),
     ...calibrationValues,
   }).strict(),
+  pedroCalibration: pedroCalibration.optional(),
   limits: z.object({
     maxWheelVel: finite,
     minProfileAccel: finite,
@@ -108,9 +128,9 @@ export const projectSchema = z.object({
     maxAngVel: finite,
     maxAngAccel: finite,
   }).strict(),
-  field: z.object({ width: finite, height: finite, grid: finite }).strict(),
+  field: z.object({ width: finite, height: finite, grid: finite, layout: z.enum(['grid', 'biobuzz-2026']).optional() }).strict(),
   routine: z.object({ start: pose, steps: z.array(step) }).strict(),
-  exportTarget: z.literal('roadrunner-1.0'),
+  exportTarget: z.enum(['roadrunner-1.0', 'pedro-3.0']),
   ui: z.object({
     distanceUnit: z.enum(['in', 'mm']),
     angleUnit: z.enum(['deg', 'rad']),
@@ -126,3 +146,5 @@ export type TrackingPod = z.infer<typeof pod>
 export type Direction = z.infer<typeof sign>
 export type RobotGeometry = Project['robot']['geometry']
 export type Calibration = Project['calibration']
+
+export type PedroCalibration = z.infer<typeof pedroCalibration>

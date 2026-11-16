@@ -2,9 +2,9 @@ import { readFile, mkdir, writeFile, rename, rm } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseProject, validateProject } from "../../packages/project/index.ts";
-import { resolveProject } from "../../packages/planning/index.ts";
+import { resolveForBackend } from "../../packages/planning/select.ts";
 import { compileMotion } from "../../packages/planning/worker.ts";
-import { exportBundle } from "../../packages/export-roadrunner/index.ts";
+import { exportBundle } from "../../packages/export/index.ts";
 
 async function main() {
   const [command, filename, output] = process.argv.slice(2);
@@ -48,7 +48,7 @@ async function main() {
   }
   if (command === "preview") {
     const result =
-      JSON.stringify(await compileMotion(resolveProject(project)), null, 2) +
+      JSON.stringify(await compileMotion(resolveForBackend(project)), null, 2) +
       "\n";
     if (output) {
       await mkdir(dirname(resolve(output)), { recursive: true });

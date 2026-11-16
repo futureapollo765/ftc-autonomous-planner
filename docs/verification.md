@@ -25,3 +25,15 @@ The inspector now supports manually added odometry wheels with editable pose-rel
 - TypeScript and production build passed. Both tracking-wheel and drive-encoder bundles compiled all five generated Java classes in the pinned Android FTC fixture.
 
 Tests establish software compensation and generated-code compilation. Wheel placement measurements, encoder scaling/polarity, IMU mounting, and physical tracking still require robot validation.
+
+## Pedro and BIOBUZZ update
+
+Verified November 16, 2026 with the same Node, JDK and Chrome environment above.
+
+- All **50 automated tests** passed. They cover both library backends, deterministic project/export content, Bezier continuity and heading modes, full turns, valid closed curves, cusp rejection (including converted legacy splines), and independent Pedro tuning. Generated Pedro Java is compiled with Java 8 compatibility and sampled against the real core 3.0.2 library; positions, headings, timestamps and operation boundaries match the desktop worker.
+- The generated Pedro localizer passed deterministic hardware-double tests with the actual Pedro core library. Cases include drive encoders, three differently angled tracking wheels, per-wheel scales and signs, shifted chassis coordinates, SDK motor direction, encoder overflow, IMU heading wrap, pure rotation, combined motion, pose integration, velocity compensation, reset and invalid sensor readings.
+- All **nine Chrome scenarios** passed. Coverage includes the default BIOBUZZ/Pedro project, numeric and draggable Bezier controls, attached endpoint handles, smoothing, linear headings, full turns/waits, playback, save/load, ten-file Pedro export, calibration review and custom odometry. Geometric editing also works when the preview service is unavailable. Legacy Road Runner workflows remain covered. The Pedro route layout was checked at 320, 768, 1024 and 1440 pixels; rendered field and robot-inspector screenshots were inspected. Startup and preview requests remained local.
+- TypeScript validation and the Vite production build passed. Both the drive-encoder and three-tracking-wheel Pedro exports compiled **all six generated Java classes** through the real FTC Android fixture, using Pedro core/revhub 3.0.2 and FTC SDK 11.0.0. The final fixture runs completed successfully in 27 and 30 seconds.
+- Gitleaks reported no secrets in the prepared files. A targeted scan of tracked and new source files found no local user/device identifiers or home-directory paths. Generated bundles and test artifacts remain ignored.
+
+Pedro preview timing is estimated from geometry and nominal speed limits. These checks establish library/API compatibility and software offset compensation; physical tuning, encoder wiring, slip, field clearance and actual robot tracking remain unverified. The independently drawn BIOBUZZ map is a nominal planning reference and has no collision or scoring simulation. Some S-shaped curves expose a Pedro internal arc-length approximation discrepancy; the preview warns about its effect on runtime braking and heading progression. Review those curves or split them before robot use.

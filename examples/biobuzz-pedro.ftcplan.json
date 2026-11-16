@@ -1,0 +1,222 @@
+{
+  "calibration": {
+    "axialGain": 2,
+    "axialVelGain": 0,
+    "basis": "b5608e3942404f5be76d206fcc4fa703bd0663570d03cd84a50ae4db721ae475",
+    "effectiveTrackWidth": 14.5,
+    "headingGain": 4,
+    "headingVelGain": 0,
+    "inPerTick": 0.022,
+    "kA": 0.023,
+    "kS": 0.25,
+    "kV": 0.18,
+    "lateralGain": 3,
+    "lateralInPerTick": 0.018,
+    "lateralVelGain": 0,
+    "provenance": "assumed"
+  },
+  "exportTarget": "pedro-3.0",
+  "field": {
+    "grid": 12,
+    "height": 144,
+    "layout": "biobuzz-2026",
+    "width": 144
+  },
+  "limits": {
+    "maxAngAccel": 3.141592653589793,
+    "maxAngVel": 3.141592653589793,
+    "maxProfileAccel": 25,
+    "maxWheelVel": 30,
+    "minProfileAccel": -25
+  },
+  "name": "BIOBUZZ Pedro route",
+  "pedroCalibration": {
+    "basis": "b5608e3942404f5be76d206fcc4fa703bd0663570d03cd84a50ae4db721ae475",
+    "brakeFeedforward": 0.025,
+    "coastFeedforward": 0.025,
+    "coastP": 0.02,
+    "forwardDeceleration": 30,
+    "forwardLinearBrake": 0.05,
+    "forwardP": 0.08,
+    "forwardQuadraticBrake": 0.016666666666666666,
+    "headingLinearBrake": 0.05,
+    "headingP": 1.5,
+    "headingQuadraticBrake": 0.1,
+    "headingTolerance": 0.03,
+    "maxForwardVelocity": 40,
+    "maxStrafeVelocity": 35,
+    "pathTimeoutSeconds": 30,
+    "positionTolerance": 1,
+    "provenance": "assumed",
+    "strafeDeceleration": 25,
+    "strafeLinearBrake": 0.05,
+    "strafeP": 0.08,
+    "strafeQuadraticBrake": 0.02,
+    "velocityTolerance": 1
+  },
+  "robot": {
+    "drive": {
+      "motors": {
+        "backLeft": {
+          "direction": -1,
+          "encoder": {
+            "countsPerMotorRev": 28,
+            "direction": -1,
+            "motorRevolutionsPerWheelRevolution": 19.2,
+            "source": "motor"
+          },
+          "hub": "Control Hub",
+          "name": "backLeft",
+          "port": 2
+        },
+        "backRight": {
+          "direction": 1,
+          "encoder": {
+            "countsPerMotorRev": 28,
+            "direction": 1,
+            "motorRevolutionsPerWheelRevolution": 19.2,
+            "source": "motor"
+          },
+          "hub": "Control Hub",
+          "name": "backRight",
+          "port": 3
+        },
+        "frontLeft": {
+          "direction": -1,
+          "encoder": {
+            "countsPerMotorRev": 28,
+            "direction": -1,
+            "motorRevolutionsPerWheelRevolution": 19.2,
+            "source": "motor"
+          },
+          "hub": "Control Hub",
+          "name": "frontLeft",
+          "port": 0
+        },
+        "frontRight": {
+          "direction": 1,
+          "encoder": {
+            "countsPerMotorRev": 28,
+            "direction": 1,
+            "motorRevolutionsPerWheelRevolution": 19.2,
+            "source": "motor"
+          },
+          "hub": "Control Hub",
+          "name": "frontRight",
+          "port": 1
+        }
+      },
+      "type": "mecanum"
+    },
+    "geometry": {
+      "length": 17,
+      "poseOrigin": {
+        "x": 0,
+        "y": 0
+      },
+      "wheels": {
+        "backLeft": {
+          "diameter": 3.78,
+          "roller": "negative",
+          "x": -6.5,
+          "y": 7
+        },
+        "backRight": {
+          "diameter": 3.78,
+          "roller": "positive",
+          "x": -6.5,
+          "y": -7
+        },
+        "frontLeft": {
+          "diameter": 3.78,
+          "roller": "positive",
+          "x": 6.5,
+          "y": 7
+        },
+        "frontRight": {
+          "diameter": 3.78,
+          "roller": "negative",
+          "x": 6.5,
+          "y": -7
+        }
+      },
+      "width": 16
+    },
+    "imu": {
+      "logoFacing": "UP",
+      "name": "imu",
+      "usbFacing": "FORWARD"
+    },
+    "localization": {
+      "pods": [
+        {
+          "countsPerRevolution": null,
+          "diameter": 1.38,
+          "direction": 1,
+          "name": "parallel",
+          "rollingDirection": 0,
+          "signedOffset": -3,
+          "x": 0,
+          "y": 3
+        },
+        {
+          "countsPerRevolution": null,
+          "diameter": 1.38,
+          "direction": 1,
+          "name": "perpendicular",
+          "rollingDirection": 1.5707963267948966,
+          "signedOffset": -3,
+          "x": -3,
+          "y": 0
+        }
+      ],
+      "type": "drive-encoders"
+    }
+  },
+  "routine": {
+    "start": {
+      "heading": 0,
+      "x": -48,
+      "y": -40
+    },
+    "steps": [
+      {
+        "control1": {
+          "x": -30,
+          "y": -40
+        },
+        "control2": {
+          "x": 0,
+          "y": -40
+        },
+        "headingMode": "constant",
+        "type": "bezier",
+        "x": 16,
+        "y": -40
+      },
+      {
+        "control1": {
+          "x": 32,
+          "y": -40
+        },
+        "control2": {
+          "x": 48,
+          "y": -32
+        },
+        "headingMode": "constant",
+        "type": "bezier",
+        "x": 48,
+        "y": -8
+      },
+      {
+        "seconds": 1,
+        "type": "wait"
+      }
+    ]
+  },
+  "schemaVersion": 1,
+  "ui": {
+    "angleUnit": "deg",
+    "distanceUnit": "in"
+  }
+}

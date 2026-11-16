@@ -1,5 +1,7 @@
 # Architecture decision 001 — Road Runner 1.0.1 and FTC quickstart
 
+This records the original Road Runner backend, which remains available for saved projects. New projects default to Pedro 3.0.2; see [the Pedro architecture and compatibility guide](pedro.md) for that backend's curve pipeline, runtime, calibration and timing differences.
+
 ## Dependency pins
 
 | Component | Version or revision |

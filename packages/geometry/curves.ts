@@ -1,0 +1,101 @@
+import type { Project, Point } from '../project/schema.ts';
+
+function quadraticRoots(a: number, b: number, c: number): number[] {
+  const scale = Math.max(Math.abs(a), Math.abs(b), Math.abs(c));
+  if (scale === 0) return [];
+  a /= scale; b /= scale; c /= scale;
+  if (Math.abs(a) < 1e-14) return Math.abs(b) < 1e-14 ? [] : [-c / b];
+  const discriminant = b * b - 4 * a * c;
+  if (discriminant < -1e-14) return [];
+  const root = Math.sqrt(Math.max(0, discriminant));
+  const q = -0.5 * (b + (b < 0 ? -root : root));
+  return q === 0 ? [-b / (2 * a)] : [q / a, c / q];
+}
+
+// A cubic is monotone between its derivative's roots, so each interval contains
+// at most one crossing. Including the interval boundaries retains repeated roots.
+function cubicRootsInsideUnitInterval(coefficients: number[]): number[] {
+  const scale = Math.max(...coefficients.map(Math.abs));
+  if (scale === 0) return [0.5];
+  const [a, b, c, d] = coefficients.map(value => value / scale);
+  const value = (t: number) => ((a * t + b) * t + c) * t + d;
+  const boundaries = [0, ...quadraticRoots(3 * a, 2 * b, c).filter(t => t > 0 && t < 1), 1].sort((x, y) => x - y);
+  const roots = boundaries.filter(t => t > 0 && t < 1 && Math.abs(value(t)) < 1e-12);
+  for (let index = 1; index < boundaries.length; index++) {
+    let left = boundaries[index - 1], right = boundaries[index];
+    const leftValue = value(left);
+    if (leftValue * value(right) >= 0) continue;
+    for (let iteration = 0; iteration < 64; iteration++) {
+      const middle = (left + right) / 2;
+      if (value(middle) * leftValue > 0) left = middle;
+      else right = middle;
+    }
+    roots.push((left + right) / 2);
+  }
+  return roots;
+}
+
+/** Locate an interior zero/near-zero tangent, which the Pedro follower cannot track reliably. */
+export function cubicStationaryParameter(start: Point, control1: Point, control2: Point, end: Point): number | undefined {
+  const points = [start, control1, control2, end];
+  // Normalize before subtraction so finite but extreme imported coordinates cannot overflow.
+  const worldScale = Math.max(1, ...points.flatMap(point => [Math.abs(point.x), Math.abs(point.y)]));
+  const differences = points.slice(1).map((point, index) => ({
+    x: point.x / worldScale - points[index].x / worldScale,
+    y: point.y / worldScale - points[index].y / worldScale,
+  }));
+  const controlScale = Math.max(...differences.map(point => Math.hypot(point.x, point.y)));
+  if (controlScale === 0) return 0.5;
+  const [first, middle, last] = differences.map(point => ({x: point.x / controlScale, y: point.y / controlScale}));
+  const a = {x: first.x - 2 * middle.x + last.x, y: first.y - 2 * middle.y + last.y};
+  const b = {x: 2 * (middle.x - first.x), y: 2 * (middle.y - first.y)};
+  const c = first;
+  const dot = (left: Point, right: Point) => left.x * right.x + left.y * right.y;
+  // Minima of squared tangent speed occur where v(t) dot v'(t) = 0.
+  const candidates = cubicRootsInsideUnitInterval([2 * dot(a, a), 3 * dot(a, b), dot(b, b) + 2 * dot(a, c), dot(b, c)]);
+  const tolerance = Math.max(1e-8, 1e-6 / worldScale / controlScale);
+  return candidates.find(t => Math.hypot((a.x * t + b.x) * t + c.x, (a.y * t + b.y) * t + c.y) <= tolerance);
+}
+
+export function moveRoutePoint(project: Project, index: number, x: number, y: number) {
+  const target = index === -1 ? project.routine.start : project.routine.steps[index];
+  if (!('x' in target)) return;
+  const dx = x - target.x, dy = y - target.y;
+  target.x = x;
+  target.y = y;
+  if ('type' in target && target.type === 'bezier') {
+    target.control2.x += dx;
+    target.control2.y += dy;
+  }
+  const next = project.routine.steps.slice(index + 1).find(step => 'x' in step);
+  if (next?.type === 'bezier') {
+    next.control1.x += dx;
+    next.control1.y += dy;
+  }
+}
+
+export function smoothBezierJoin(project: Project, index: number) {
+  const step = project.routine.steps[index];
+  if (step?.type !== 'bezier') return;
+  let start: Point = project.routine.start;
+  let bodyHeading = project.routine.start.heading;
+  let direction = bodyHeading;
+  for (const previous of project.routine.steps.slice(0, index)) {
+    if (previous.type === 'turn' || previous.type === 'wait') {
+      if (previous.type === 'turn') bodyHeading += previous.angle;
+      // A stopped block has no travel tangent to join. Start in the robot's current direction.
+      direction = bodyHeading;
+      continue;
+    }
+    if (previous.type === 'bezier') {
+      direction = Math.atan2(previous.y - previous.control2.y, previous.x - previous.control2.x);
+      if (previous.headingMode === 'linear') bodyHeading = previous.endHeading ?? bodyHeading;
+      if (previous.headingMode === 'tangent') bodyHeading = direction;
+    }
+    if (previous.type === 'line') direction = Math.atan2(previous.y - start.y, previous.x - start.x);
+    if (previous.type === 'spline') direction = previous.endTangent;
+    if ('x' in previous) start = previous;
+  }
+  const length = Math.max(1, Math.hypot(step.control1.x - start.x, step.control1.y - start.y));
+  step.control1 = { x: start.x + Math.cos(direction) * length, y: start.y + Math.sin(direction) * length };
+}

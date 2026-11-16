@@ -1,78 +1,157 @@
 # FTC Autonomous Planner
 
-A local React/TypeScript editor and shared Node CLI for configuring a four-motor mecanum robot, planning a drivetrain-only autonomous route, sampling real Road Runner motion, and exporting Java into a pinned FTC quickstart.
+A local React/TypeScript editor and Node CLI for configuring a four-motor mecanum
+robot, creating autonomous routes, previewing them with Pedro Pathing or Road
+Runner, and exporting Java for an FTC Robot Controller project.
 
-The versioned project file is authoritative. The inspector edits that file's model, the motion resolver creates the builder operations, and the JVM worker and Java generator consume those same operations. The example calibration is explicitly assumed.
+New sessions open a **BIOBUZZ 2026–27 route using Pedro Pathing 3.0.2**. Create
+cubic Bezier curves with draggable control points, join moves into a continuous
+path, and configure tracking wheels with automatic offset compensation. Existing
+Road Runner projects remain supported through the motion-library selector.
+
+The versioned project file is authoritative. The editor, preview worker and Java
+export use the same resolved route. Example hardware and tuning values are
+explicitly marked as assumptions.
 
 ## Install and launch
 
-Requirements are Git, Node 22.12+ (or Node 20.19+), npm, and JDK 17+ for preview. The verified environment used Node 26.11.1, npm 11.20.0, and JDK 21.0.2. JDK 21 is recommended for the Android fixture. Initial installation and JVM dependency download need network access.
+Requirements: Git, Node 22.12+ (or Node 20.19+), npm, and JDK 17+ for preview.
+JDK 21 is recommended for the Android compile fixtures. Initial installation
+and JVM dependency download need network access.
 
 ```sh
 git clone https://github.com/futureapollo765/ftc-autonomous-planner.git
 cd ftc-autonomous-planner
-git switch main
 npm ci
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173>. To open a saved project directly, use the CLI launch command instead of `npm run dev`.
+Open <http://127.0.0.1:5173>. To start with a saved project:
 
 ```sh
-npm run planner -- open examples/mecanum.ftcplan.json
+npm run planner -- open examples/biobuzz-pedro.ftcplan.json
 ```
 
-For a production editor build, run `npm run build` followed by `npm start`. Both launch modes include the local Node bridge and real JVM trajectory worker. Set `JAVA_HOME` if the default Java is unsuitable. The bridge binds to loopback.
+For a production editor build, run `npm run build` followed by `npm start`.
+Both launch modes include the local Node bridge and the selected JVM worker.
+Set `JAVA_HOME` if the default Java is unsuitable. The bridge binds to loopback.
 
 ## Use the editor
 
-1. Open **Robot inspector**. Edit body and wheel dimensions, wheel roles and rollers, motor hardware-map names and directions, encoder directions and counts, and orthogonal IMU mounting faces. The diagram and ideal wheel/encoder signs follow the current project.
-2. Under **Odometry wheels**, add wheels and edit their position relative to the pose origin, rolling orientation, diameter, decoded counts per wheel revolution, hardware-map name, and encoder direction. Select **Tracking wheels and IMU** to use them for localization. The signed rotational offset is computed automatically.
-3. Enter calibrated drive values under **Motion and calibration**. Empty values mean unknown. Geometry or hardware changes mark existing calibration stale. After reviewing values, record them as assumed or measured.
-4. Open **Autonomous route**. Set the start pose, add lines, signed turns, and waits. Drag a field point or choose **Place line on field** to enter a line endpoint. Lines hold robot heading. A relative turn retains angles beyond a full revolution.
-5. The dashed geometric preview appears during edits. The matching Road Runner result replaces it after compilation. Use Play, Pause, and the timeline to inspect commanded motion.
-6. Use Save project and Open project for readable `project.ftcplan.json` files. Undo and Redo cover configuration and route changes, including file loading. Save before closing the page.
-7. Export Java downloads nine files as a ZIP. Resolve listed export errors first. The bundle contains the project, resolved motion, manifest, integration guide, and five Java sources in a dedicated `ftcplan` package.
+1. Open **Robot inspector**. Configure the chassis, four wheel positions and
+   rollers, motor names and directions, encoder directions, and IMU mounting.
+   The diagram and ideal wheel/encoder signs follow the project.
+2. Under **Odometry wheels**, add each wheel's offset from the pose origin,
+   rolling direction, diameter, decoded counts per wheel revolution,
+   hardware-map name and encoder direction. Select **Tracking wheels and IMU**
+   to use them. The localizer compensates rotational travel automatically.
+3. Review **Pedro tuning** independently of Road Runner calibration. Set the
+   measured speeds, natural deceleration, feedback, feedforward, braking and
+   completion parameters, then record their provenance. Robot geometry and
+   localization changes make prior tuning stale. In drive-encoder mode, also
+   review the forward and lateral encoder scales under **Motion limits and drive scales**.
+4. In **Autonomous route**, choose the motion library and set the starting pose.
+   Use **+ Bezier** for a cubic curve. Select a curve to drag its square **C1/C2**
+   handles or enter coordinates. Moving an endpoint carries its attached
+   handles. Choose **Constant**, **Linear**, or **Tangent** heading interpolation.
+   **Smooth join** aligns the selected curve's initial tangent with the preceding
+   move; it does not guarantee curvature continuity or physical tracking.
+5. Add lines, relative turns and waits as needed. Lines hold heading. Turns keep
+   their signed angle, including full revolutions. Adjacent Pedro moves export
+   as one `CompoundPath`; turns and waits end that path block.
+6. Play or scrub the preview. Pedro samples come from the real Pedro curve
+   library, but its **playback timing is estimated**: the desktop preview is not
+   a simulation of the feedback follower. Road Runner retains its trajectory
+   preview. Dashed geometric paths remain editable while a worker is compiling
+   or unavailable.
+7. Save/Open readable project files, or use Undo/Redo for configuration and
+   route changes. Save before closing the page. **Export Java** downloads the
+   selected backend's Java sources, project, resolved route, manifest and
+   integration guide. Resolve listed export errors first.
 
-The field reference has its origin at the center, +X right, +Y up, and positive counterclockwise heading. The chassis front is body +x and its left is body +y. Display units can be changed under Field & display. Project storage uses inches, radians, and seconds. Very dense grids display every Nth grid line to retain responsiveness.
+Choose **BIOBUZZ 2026–27 schematic** or **Plain grid** under **Field & display**.
+The season map is a nominal reference, with no automatic obstacle avoidance or
+collision detection. Review physical clearance before running a route. Its
+source dimensions, accuracy limits and asset provenance are documented in
+[the field-map guide](docs/field-map.md).
 
-## CLI commands
+Field coordinates are centered, +X right, +Y up, with positive counterclockwise
+heading from +X. Body +x is forward and +y is left. Storage uses inches, radians
+and seconds; display units can be changed. The online Pedro visualizer's corner
+coordinates require an explicit +72 inch translation on each axis for a
+144-inch field. Generated robot code keeps the centered coordinates.
+
+## CLI
 
 ```sh
-npm run planner -- validate examples/mecanum.ftcplan.json
-npm run planner -- preview examples/mecanum.ftcplan.json out/preview.json
-npm run planner -- export examples/mecanum.ftcplan.json out/autonomous
+npm run planner -- validate examples/biobuzz-pedro.ftcplan.json
+npm run planner -- preview examples/biobuzz-pedro.ftcplan.json out/pedro-preview.json
+npm run planner -- export examples/biobuzz-pedro.ftcplan.json out/pedro-autonomous
 ```
 
-Validation defaults to export readiness and exits nonzero on errors. Optional final arguments `project` or `preview` select a narrower validation purpose. Preview emits sampled poses, phase boundaries, duration, and project/configuration revision hashes. Export requires a new destination directory to prevent mixing bundles from different project revisions. Identical project data and pins produce identical generated content.
+The project's `exportTarget` selects the backend. For Road Runner, use
+`examples/mecanum.ftcplan.json`. Validation defaults to export readiness and
+exits nonzero on errors; optional final arguments `project` or `preview` select
+a narrower purpose. Preview includes sampled poses, operation boundaries,
+duration and revision hashes; Pedro results also mark their timing as estimated.
+Export requires a new destination directory. Identical project data and dependency pins produce identical content.
 
-## Verification
+Switching a legacy spline to Pedro approximates its endpoint tangents with cubic
+controls a third of the chord length away; it is not the original Road Runner
+spline. Explicit Bezier steps require Pedro and produce a validation error if
+Road Runner is selected. See [Pedro compatibility](docs/pedro.md).
+
+## Verification and integration
 
 ```sh
 npm test
 npm run build
 npm run test:browser
-node jvm/roadrunner-worker/worker.mjs < jvm/roadrunner-worker/proof-request.json
-node jvm/roadrunner-worker/worker.mjs verify out/autonomous/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/PlannedRoute.java < out/autonomous/resolved-motion.json
+node jvm/pedro-worker/worker.mjs < jvm/pedro-worker/proof-request.json
+node jvm/pedro-worker/worker.mjs verify out/pedro-autonomous/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/PlannedPedroRoute.java < out/pedro-autonomous/resolved-motion.json
 ```
 
-The browser tests use an installed Google Chrome by default. Set `FTC_PLAN_CHROME` for another compatible Chromium executable, or install the Playwright Chromium build with `npx playwright install chromium`. The unit suite includes live JVM compilation and execution of generated route code with sample-by-sample comparison against the worker.
+Browser tests use an installed Google Chrome by default. Set `FTC_PLAN_CHROME`
+for another compatible Chromium executable, or install Playwright Chromium
+with `npx playwright install chromium`. Worker checks compile and execute the
+generated route against its pinned library and compare the resulting geometry.
 
-For a real Android compile, install Android SDK Platform 30 and Build Tools 34.0.0, then run the fixture. The fixture fetches the pinned template into a temporary checkout and verifies that all five generated classes compile.
+For an Android compile, install Android SDK Platform 30 and Build Tools 34.0.0:
 
 ```sh
 export ANDROID_HOME=/absolute/path/to/android-sdk
-node fixtures/ftc/check.mjs out/autonomous
+node fixtures/pedro/check.mjs out/pedro-autonomous
 ```
 
-The pins are Road Runner core/actions 1.0.1, FTC adapter 0.1.25, FTC SDK 11.0.0, Dashboard 0.5.1, Gradle 8.9, Android Gradle Plugin 8.7.0, and quickstart commit `6e63a7792e9bb6958798bf46fc03d84765b50c51`. See [the fixture guide](fixtures/ftc/README.md), [architecture decision](docs/architecture.md), and [project contract](docs/project-format.md) for complete units, pin hashes, official sources, and integration details.
+Pedro core and REV Hub bindings are pinned to **3.0.2**. The Pedro fixture checks
+its generated classes against **FTC SDK 11.0.0** using the existing pinned
+quickstart build infrastructure; generated Pedro classes do not use Road Runner
+APIs. See [the Pedro fixture guide](fixtures/pedro/README.md) for exact pins and
+[the Pedro worker guide](jvm/pedro-worker/README.md) for sampling limitations.
 
-## Current scope and next milestone
+The Road Runner backend remains pinned to core/actions **1.0.1** and FTC adapter
+**0.1.25**. Its Android check is `node fixtures/ftc/check.mjs <export-directory>`;
+its worker and verification command are under `jvm/roadrunner-worker`. See
+[the Road Runner fixture guide](fixtures/ftc/README.md),
+[architecture](docs/architecture.md), and [project format](docs/project-format.md).
 
-Executable support is four equal-diameter mecanum wheels in an axis-aligned rectangle, a pose origin at their center, standard roller placement, a universal IMU, and either drive encoders or two or more tracking wheels. Tracking-wheel rolling directions must span both body axes. Positions and orientations can be arbitrary within that constraint. Physical dimensions and calibrated effective parameters are separate. Hub and port fields are wiring notes. Runtime bindings use hardware-map names.
+## Supported robot and limits
 
-Spline steps are supported in the schema, worker, and Java generator, with numeric editing when loaded. Interactive spline handles are a follow-up. Tracking-wheel localization automatically compensates position and velocity for wheel offsets from the pose origin. The generated localizer supports arbitrary wheel orientations and per-wheel encoder scales, and uses the IMU for heading. Unsupported schema versions, actions, and configurations produce validation errors.
+Executable support is four equal-diameter mecanum wheels in an axis-aligned
+rectangle, standard rollers, a pose origin at their center, a universal IMU,
+and either drive encoders or two or more tracking wheels. Tracking-wheel
+positions and rolling orientations may vary; the orientations must span both
+translation axes. Each wheel has its own scale and direction. Offset
+compensation applies to both pose and body velocity in both exported backends.
+Hardware-map names bind devices; hub and port fields are wiring notes.
 
-The next milestone is interactive spline authoring with tangent handles, constrained endpoint editing, and the same backend/export parity tests. Additional drivetrains, localization adapters, Pedro, typed mechanism actions, automatic route search, and desktop packaging remain on the roadmap.
+Pedro uses a custom implementation of its `Localizer` interface, preserving
+these settings instead of forcing arbitrary wheel layouts into a fixed two- or
+three-wheel adapter. Physical dimensions, encoder scales and follower tuning
+remain distinct. The [Pedro guide](docs/pedro.md) explains compatibility,
+continuity, heading, timing and tuning limits.
 
-Software checks establish build and commanded-trajectory agreement. Calibration quality, wheel wiring, IMU mounting, mechanical motion, and physical tracking still require robot validation.
+Mechanism actions, automatic route search, other drivetrains and direct adapters
+for odometry devices such as Pinpoint or OTOS are not implemented. Software
+checks establish geometry and build compatibility; they do not verify actual
+wiring, wheel slip, calibration or robot tracking.

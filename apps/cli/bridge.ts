@@ -1,9 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
-import { exampleProject, parseProject } from "../../packages/project/index.ts";
-import { resolveProject } from "../../packages/planning/index.ts";
+import { pedroExampleProject, parseProject } from "../../packages/project/index.ts";
+import { resolveForBackend } from "../../packages/planning/select.ts";
 import { compileMotion } from "../../packages/planning/worker.ts";
-import { exportBundle } from "../../packages/export-roadrunner/index.ts";
+import { exportBundle } from "../../packages/export/index.ts";
 
 export async function bridge(
   request: IncomingMessage,
@@ -26,7 +26,7 @@ export async function bridge(
     if (request.method === "GET" && request.url === "/api/project") {
       const project = process.env.FTC_PLAN_PATH
         ? parseProject(await readFile(process.env.FTC_PLAN_PATH, "utf8"))
-        : exampleProject();
+        : pedroExampleProject();
       return reply(200, project);
     }
     if (request.method !== "POST")
@@ -49,7 +49,7 @@ export async function bridge(
       });
       return reply(
         200,
-        await compileMotion(resolveProject(project), controller.signal),
+        await compileMotion(resolveForBackend(project), controller.signal),
       );
     }
     if (request.url === "/api/export")
