@@ -10,3 +10,16 @@ test-results/
 playwright-report/
 .DS_Store
 *.log
+
+# Local credentials and robot project data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.ftcplan.json
+!examples/*.ftcplan.json

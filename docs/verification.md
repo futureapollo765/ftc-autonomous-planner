@@ -9,7 +9,7 @@ Verified on November 16, 2026 with Node 26.11.1, npm 11.20.0, JDK 21.0.2 and Chr
 - CLI export validation of the checked-in example returned the expected assumed-calibration warning and no errors. Preview and export both completed. The example route generated 288 samples over 7.164213562373094 seconds. Repeated exports were byte-identical, including after object-key reordering and signed-zero save/load.
 - The pinned Android fixture compiled all four generated Java classes with `:TeamCode:compileDebugJavaWithJavac`. The final bundle also passed `:TeamCode:assembleDebug` in a temporary checkout of the same pinned quickstart. The fixture checked class outputs explicitly.
 
-The machine's normal Android SDK lacked Build Tools 34.0.0. Verification used an isolated temporary SDK at `/tmp/ftc-planner-sdk.80gW36Ya` and a writable Gradle cache at `/private/tmp/ftc-autonomous-planner-gradle`. Reproduction on this machine can use those paths while present. A new machine should install the packages in the fixture guide and set `ANDROID_HOME` accordingly.
+The verification machine's normal Android SDK lacked Build Tools 34.0.0. Verification used an isolated temporary SDK and Gradle cache. For reproduction, install the packages in the fixture guide and set `ANDROID_HOME` to that SDK.
 
 Chrome required an approved launch outside the shell sandbox after a sandboxed launch aborted. Java emitted Java 8 source deprecation warnings. Android emitted upstream SDK XML/metrics warnings. These checks completed successfully.
 
