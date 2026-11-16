@@ -35,12 +35,27 @@ function hasValidTimeline(result: CompilationResult): boolean {
     result.phases.every(
       (phase, index, phases) =>
         phase &&
-        ["trajectory", "turn", "wait"].includes(phase.type) &&
+        ["trajectory", "turn", "wait", "device"].includes(phase.type) &&
         phase.startTime === (index === 0 ? 0 : phases[index - 1].endTime) &&
         Number.isFinite(phase.endTime) &&
-        phase.endTime >= phase.startTime,
+        phase.endTime >= phase.startTime &&
+        (phase.type !== "device" || phase.endTime === phase.startTime),
     )
   );
+}
+
+function hasMatchingDeviceEvents(request: CompilationRequest | PedroCompilationRequest, result: CompilationResult): boolean {
+  const operations = request.motion.operations.filter(operation => operation.type === "device");
+  const events = result.deviceEvents ?? [];
+  const phases = result.phases.filter(phase => phase.type === "device");
+  return Array.isArray(events) && events.length === operations.length && phases.length === operations.length &&
+    events.every((event, index) => {
+      const expected = operations[index];
+      return event && Number.isFinite(event.time) && event.time === phases[index].startTime &&
+        event.deviceId === expected.deviceId && event.command === expected.command &&
+        (event.command === "stop" ? event.value === undefined || event.value === 0 :
+          Number.isFinite(event.value) && event.value === expected.value);
+    });
 }
 
 export function compileMotion(
@@ -82,6 +97,8 @@ export function compileMotion(
         const result = JSON.parse(output) as CompilationResult;
         if (!result || !hasValidTimeline(result))
           throw new Error("Invalid motion worker timeline.");
+        if (!hasMatchingDeviceEvents(request, result))
+          throw new Error("Motion worker returned inconsistent device actions.");
         if (!matchingResult(request, result))
           throw new Error(
             "Worker returned a stale project or configuration revision.",

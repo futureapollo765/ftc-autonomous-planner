@@ -6,6 +6,13 @@ import {
 } from "../project/index.ts";
 
 export type Sample = { time: number; x: number; y: number; heading: number };
+export type DeviceOperation = {
+  type: "device";
+  deviceId: string;
+  command: "power" | "velocity" | "position" | "stop";
+  value?: number;
+};
+export type DeviceEvent = Omit<DeviceOperation, "type"> & { time: number };
 export type Operation =
   | { type: "line"; x: number; y: number; tangent: number }
   | {
@@ -16,7 +23,8 @@ export type Operation =
       endTangent: number;
     }
   | { type: "turn"; angle: number }
-  | { type: "wait"; seconds: number };
+  | { type: "wait"; seconds: number }
+  | DeviceOperation;
 export type ResolvedMotion = {
   units: { distance: "inches"; angle: "radians"; time: "seconds" };
   start: Project["routine"]["start"];
@@ -32,7 +40,7 @@ export type CompilationRequest = {
   motion: ResolvedMotion;
 };
 export type MotionPhase = {
-  type: "trajectory" | "turn" | "wait";
+  type: "trajectory" | "turn" | "wait" | "device";
   startTime: number;
   endTime: number;
 };
@@ -46,6 +54,7 @@ export type CompilationResult = {
   pathLength?: number;
   samples: Sample[];
   phases: MotionPhase[];
+  deviceEvents?: DeviceEvent[];
 };
 
 export function resolveProject(project: Project): CompilationRequest {

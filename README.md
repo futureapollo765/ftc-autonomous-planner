@@ -8,6 +8,8 @@ New sessions open a **BIOBUZZ 2026–27 route using Pedro Pathing 3.0.2**. Creat
 cubic Bezier curves with draggable control points, join moves into a continuous
 path, and configure tracking wheels with automatic offset compensation. Existing
 Road Runner projects remain supported through the motion-library selector.
+The robot inspector also configures intakes, flywheels and generic motor/servo
+devices visually, with route actions included in both Java exporters.
 
 The versioned project file is authoritative. The editor, preview worker and Java
 export use the same resolved route. Example hardware and tuning values are
@@ -56,18 +58,32 @@ Set `JAVA_HOME` if the default Java is unsuitable. The bridge binds to loopback.
    handles. Choose **Constant**, **Linear**, or **Tangent** heading interpolation.
    **Smooth join** aligns the selected curve's initial tangent with the preceding
    move; it does not guarantee curvature continuity or physical tracking.
-5. Add lines, relative turns and waits as needed. Lines hold heading. Turns keep
+5. Under **Robot inspector → Custom devices**, choose an Intake, Flywheel,
+   Custom motor, Positional servo or Continuous servo preset. Set its hardware
+   name, direction, limits and control settings; place its D marker on the
+   chassis. New devices stay disabled until configured and enabled. Matching
+   names still need to be configured in the Robot Controller.
+6. Add lines, relative turns and waits as needed. Lines hold heading. Turns keep
    their signed angle, including full revolutions. Adjacent Pedro moves export
-   as one `CompoundPath`; turns and waits end that path block.
-6. Play or scrub the preview. Pedro samples come from the real Pedro curve
+   as one `CompoundPath`; turns, waits and device actions end that path block.
+   **+ Device action** inserts after the selected step, or at the start. Set
+   motor power, flywheel RPM or servo position, and use **Move earlier/later**
+   to order the sequence. Commands remain active during later moves and waits.
+   Add a Wait for spin-up and a Stop action when the output should end.
+7. Play or scrub the preview. Pedro samples come from the real Pedro curve
    library, but its **playback timing is estimated**: the desktop preview is not
    a simulation of the feedback follower. Road Runner retains its trajectory
    preview. Dashed geometric paths remain editable while a worker is compiling
-   or unavailable.
-7. Save/Open readable project files, or use Undo/Redo for configuration and
+   or unavailable. **Planned device commands** shows commanded states, without
+   live hardware feedback or mechanism physics.
+8. Save/Open readable project files, or use Undo/Redo for configuration and
    route changes. Save before closing the page. **Export Java** downloads the
    selected backend's Java sources, project, resolved route, manifest and
    integration guide. Resolve listed export errors first.
+
+See [the custom-device guide](docs/devices.md) for RPM/encoder units, optional
+velocity PIDF, servo ranges and stop positions, hardware ownership, action
+timing, and limitations. Supported device configuration needs no Java editing.
 
 Choose **BIOBUZZ 2026–27 schematic** or **Plain grid** under **Field & display**.
 The season map is a nominal reference, with no automatic obstacle avoidance or
@@ -151,7 +167,11 @@ three-wheel adapter. Physical dimensions, encoder scales and follower tuning
 remain distinct. The [Pedro guide](docs/pedro.md) explains compatibility,
 continuity, heading, timing and tuning limits.
 
-Mechanism actions, automatic route search, other drivetrains and direct adapters
-for odometry devices such as Pinpoint or OTOS are not implemented. Software
+Motor power/velocity, positional servos and continuous servos are supported in
+both exports. Motors and continuous servos stop at completion or failure;
+positional servos hold their last position unless a stop position is configured.
+Lift homing, sensor-feedback actions, custom communication protocols, arbitrary
+scripts, automatic route search, other drivetrains and direct adapters for
+odometry devices such as Pinpoint or OTOS are not implemented. Software
 checks establish geometry and build compatibility; they do not verify actual
 wiring, wheel slip, calibration or robot tracking.

@@ -212,3 +212,135 @@
   border: 1px solid var(--border);
   border-radius: 6px;
 }
+
+.device-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .5rem;
+  align-items: end;
+  margin-block: .75rem;
+}
+
+.device-add select {
+  width: 100%;
+  min-width: 0;
+}
+
+.device-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-bottom: .85rem;
+}
+
+.device-list button {
+  flex: 1 1 auto;
+  display: grid;
+  text-align: left;
+  gap: .2rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.device-list small {
+  font-size: .7rem;
+  color: var(--muted);
+}
+
+.device-checkbox {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin-block: .75rem;
+  font-size: .8rem;
+  cursor: pointer;
+}
+
+.device-checkbox input {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.device-place,
+.device-remove {
+  margin-top: .75rem;
+}
+
+.device-diagram-help {
+  padding: .5rem .65rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: .72rem;
+  line-height: 1.4;
+}
+
+.robot-diagram[tabindex] {
+  touch-action: none;
+}
+
+.robot-diagram.device-placing {
+  cursor: crosshair;
+  outline: 2px dashed var(--accent);
+  outline-offset: -3px;
+}
+
+.robot-diagram:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
+@container (max-width: 240px) {
+  .device-add {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.device-preview {
+  margin-top: 1.25rem;
+  border-top: 1px solid #2d3945;
+  padding-top: 1rem;
+  font-size: .8rem;
+}
+
+.device-preview h2,
+.device-preview h3 {
+  margin: 0 0 .5rem;
+  font-size: .9rem;
+}
+
+.device-preview p {
+  margin: 0 0 .75rem;
+  font-size: .75rem;
+  color: #99aabb;
+}
+
+.device-preview ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: .5rem;
+}
+
+.device-preview li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+  padding: .5rem .75rem;
+  background: #17212c;
+  border: 1px solid #2d3945;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.device-preview li strong {
+  font-weight: 500;
+}
+
+.device-preview li span {
+  color: #a3f7d7;
+  font-variant-numeric: tabular-nums;
+}

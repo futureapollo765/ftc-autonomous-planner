@@ -81,6 +81,23 @@ const pedroCalibration = z.object({
   provenance: z.enum(['unknown', 'assumed', 'measured']), basis: z.string().nullable(), ...pedroValues,
 }).strict()
 
+const deviceBase = {
+  id: z.string(), label: z.string(), hardwareName: z.string(), enabled: z.boolean(),
+  mount: pose, direction: sign,
+}
+const device = z.discriminatedUnion('kind', [
+  z.object({...deviceBase, kind: z.literal('motor'), mode: z.enum(['power', 'velocity']),
+    maxPower: finite, zeroPowerBehavior: z.enum(['BRAKE', 'FLOAT']),
+    countsPerRevolution: finite.nullable(), maxRpm: finite.nullable(),
+    velocityPidf: z.object({p: finite, i: finite, d: finite, f: finite}).strict().nullable(),
+  }).strict(),
+  z.object({...deviceBase, kind: z.literal('servo'), minPosition: finite, maxPosition: finite, stopPosition: finite.nullable()}).strict(),
+  z.object({...deviceBase, kind: z.literal('continuous-servo'), maxPower: finite}).strict(),
+])
+const deviceStep = z.object({type: z.literal('device'), deviceId: z.string(),
+  command: z.enum(['power', 'velocity', 'position', 'stop']), value: finite.optional(),
+}).strict()
+
 const step = z.discriminatedUnion('type', [
   point.extend({ type: z.literal('line') }),
   point.extend({ type: z.literal('bezier'), control1: point, control2: point,
@@ -89,12 +106,14 @@ const step = z.discriminatedUnion('type', [
   point.extend({ type: z.literal('spline'), startTangent: finite, endTangent: finite }),
   z.object({ type: z.literal('turn'), angle: finite }).strict(),
   z.object({ type: z.literal('wait'), seconds: finite }).strict(),
+  deviceStep,
 ])
 
 export const projectSchema = z.object({
   schemaVersion: z.literal(1),
   name: z.string(),
   robot: z.object({
+    devices: z.array(device).optional(),
     geometry: z.object({
       length: finite,
       width: finite,
@@ -148,3 +167,5 @@ export type RobotGeometry = Project['robot']['geometry']
 export type Calibration = Project['calibration']
 
 export type PedroCalibration = z.infer<typeof pedroCalibration>
+export type Device = z.infer<typeof device>
+export type DeviceStep = z.infer<typeof deviceStep>

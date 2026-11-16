@@ -28,6 +28,9 @@ import { resolveForBackend } from "../../../packages/planning/select.ts";
 import { moveRoutePoint, smoothBezierJoin } from "../../../packages/geometry/curves.ts";
 import { RobotInspector } from "./RobotInspector.tsx";
 import { Field } from "./Field.tsx";
+import { defaultDeviceCommand } from "../../../packages/project/devices.ts";
+import { DeviceActionEditor, deviceActionSummary } from "./DeviceActionEditor.tsx";
+import { DevicePreview } from "./DevicePreview.tsx";
 import "./style.css";
 
 function download(name: string, content: BlobPart, type: string) {
@@ -76,6 +79,7 @@ function App() {
   }>({ past: [], present: pedroExampleProject(), future: [] });
   const project = history.present;
   const isPedro = project.exportTarget === "pedro-3.0";
+  const devices = project.robot.devices ?? [];
   const previewLabel = isPedro ? "Pedro path preview" : "Road Runner trajectory preview";
   const [tab, setTab] = useState<"route" | "robot">("route");
   const [selected, setSelected] = useState(-1);
@@ -449,7 +453,7 @@ function App() {
                             ? "↺"
                             : item.type === "wait"
                               ? "◷"
-                              : "∿"}
+                              : item.type === 'device' ? "⚙" : "∿"}
                       </span>
                       <span>
                         {item.type === "line"
@@ -458,13 +462,13 @@ function App() {
                             ? "Turn in place"
                             : item.type === "wait"
                               ? "Wait"
-                              : item.type === "bezier" ? "Bezier curve" : "Spline"}
+                              : item.type === 'device' ? `Device: ${devices.find(device=>device.id===item.deviceId)?.label ?? 'Missing device'}` : item.type === "bezier" ? "Bezier curve" : "Spline"}
                         <small>
                           {item.type === "line" || item.type === "spline" || item.type === "bezier"
                             ? `${distance(item.x).toFixed(1)}, ${distance(item.y).toFixed(1)} ${project.ui.distanceUnit}`
                             : item.type === "turn"
                               ? `${angle(item.angle).toFixed(1)} ${project.ui.angleUnit}`
-                              : `${item.seconds} s`}
+                              : item.type === 'device' ? deviceActionSummary(item) : `${item.seconds} s`}
                         </small>
                       </span>
                       <span className="step-index">{index + 1}</span>
@@ -498,7 +502,15 @@ function App() {
                   <button onClick={() => add({ type: "wait", seconds: 1 })}>
                     + Wait
                   </button>
+                  <button disabled={!devices.length} onClick={()=>{
+                    const device = devices.find(device=>device.enabled) ?? devices[0];
+                    if (!device) return;
+                    const index = Math.min(selected+1, project.routine.steps.length);
+                    change(draft=>draft.routine.steps.splice(index,0,defaultDeviceCommand(device)));
+                    setSelected(index);
+                  }}>+ Device action</button>
                 </div>
+                <p className="muted">Device actions are inserted after the selected step, or at the start. <button className="text-button" onClick={()=>setTab('robot')}>Configure devices</button></p>
               </section>
               {step && (
                 <section className="section">
@@ -515,6 +527,16 @@ function App() {
                       Delete
                     </button>
                   </div>
+                  <div className="add-actions">
+                    {([-1,1] as const).map(direction=><button key={direction}
+                      disabled={selected+direction<0 || selected+direction>=project.routine.steps.length}
+                      onClick={()=>{change(draft=>{
+                        const [moving]=draft.routine.steps.splice(selected,1);
+                        draft.routine.steps.splice(selected+direction,0,moving);
+                      });setSelected(selected+direction);}}>{direction===-1?'Move earlier':'Move later'}</button>)}
+                  </div>
+                  {step.type==='device' && <DeviceActionEditor key={`${selected}-${step.deviceId}-${step.command}`} project={project} step={step}
+                    onChange={next=>change(draft=>{draft.routine.steps[selected]=next;})}/>}
                   <div className="fields">
                     {(step.type === "line" || step.type === "spline" || step.type === "bezier") &&
                       (["x", "y"] as const).map((axis) => (
@@ -703,12 +725,16 @@ function App() {
               type="range"
               min="0"
               max={currentResult?.duration ?? 0}
-              step="0.01"
+              step="any"
               value={time}
               disabled={!currentResult}
               onChange={(event) => {
                 setPlaying(false);
-                setTime(Number(event.target.value));
+                const next = Number(event.target.value);
+                const end = currentResult?.duration ?? 0;
+                // Range controls round decimal values, even with step="any".
+                // Preserve the exact endpoint so final commands and cleanup are visible.
+                setTime(Math.abs(next - end) <= 1e-12 * Math.max(1, end) ? end : next);
               }}
             />
             <span className="time">
@@ -736,6 +762,7 @@ function App() {
               · {angle(pose.heading).toFixed(1)} {project.ui.angleUnit}
             </span>
           </div>
+          <DevicePreview project={project} result={currentResult} time={time}/>
         </section>
       </main>
       <footer>

@@ -22,7 +22,9 @@ function run(command, args, cwd, env = process.env, quiet = false) {
 function checkBundle(bundleArg) {
   const bundle = resolve(bundleArg);
   const javaClasses = [...requiredJavaClasses];
-  if (existsSync(join(bundle, javaPath, "TrackingWheelMath.java"))) javaClasses.push("TrackingWheelMath");
+  for (const optional of ["TrackingWheelMath", "PlannedDevices"]) {
+    if (existsSync(join(bundle, javaPath, `${optional}.java`))) javaClasses.push(optional);
+  }
   for (const className of javaClasses) {
     const source = join(bundle, javaPath, `${className}.java`);
     if (!existsSync(source)) throw new Error(`Missing generated source ${source}`);

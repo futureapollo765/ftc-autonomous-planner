@@ -8,6 +8,7 @@ import {
 } from './schema.ts'
 import type { Calibration, Point, Project } from './schema.ts'
 import { cubicStationaryParameter } from '../geometry/curves.ts'
+import { validateDevices } from './devices.ts'
 
 export * from './schema.ts'
 
@@ -117,7 +118,7 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
   const parsed = projectSchema.safeParse(input)
   if (!parsed.success) return structuralIssues(parsed.error.issues)
   const project = parsed.data
-  const issues: Issue[] = []
+  const issues: Issue[] = validateDevices(project)
   const add = (path: string, message: string, severity: Issue['severity'] = 'error') =>
     issues.push({ path, message, severity })
   const positive = (path: string, value: number) => {

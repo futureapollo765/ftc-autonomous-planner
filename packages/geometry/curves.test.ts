@@ -56,3 +56,16 @@ test('smoothing follows the final tangent heading after a stopped tangent curve'
   if (step.type !== 'bezier') throw new Error('Expected cubic');
   assert.deepEqual(step.control1, {x: 18, y: 12});
 });
+
+test('device commands restart smoothing along body heading at a new motion block', () => {
+  const project=pedroExampleProject();
+  project.routine={start:{x:0,y:0,heading:0},steps:[
+    {type:'line',x:0,y:12},
+    {type:'device',deviceId:'intake',command:'stop'},
+    {type:'bezier',x:12,y:24,control1:{x:0,y:18},control2:{x:12,y:18},headingMode:'constant'},
+  ]};
+  smoothBezierJoin(project,2);
+  const curve=project.routine.steps[2];
+  assert.ok(curve.type==='bezier');
+  assert.deepEqual(curve.control1,{x:6,y:12});
+});

@@ -26,7 +26,8 @@ A Pedro bundle contains six Java files in the dedicated `ftcplan` package:
 contains the original project, resolved motion, dependency manifest and an
 integration guide. Add the two pinned Pedro Maven dependencies to TeamCode and
 follow that generated guide. No Road Runner runtime APIs are used by these
-classes. [The Android fixture](../fixtures/pedro/README.md) uses the existing
+classes. Enabled custom devices add `PlannedDevices.java` and route commands;
+see [visual device configuration](devices.md). [The Android fixture](../fixtures/pedro/README.md) uses the existing
 quickstart infrastructure with FTC SDK 11.0.0 to check compilation; that pin
 does not assert compatibility with every other SDK release.
 
@@ -44,7 +45,7 @@ its incoming C2 and the following curve's outgoing C1 by the same amount.
   robot heading should agree with that tangent to avoid a heading jump.
 
 Consecutive lines and curves export together as one `CompoundPath`, with
-Foresight path skipping enabled. A turn or wait separates those path blocks.
+Foresight path skipping enabled. A turn, wait or device action separates those path blocks.
 **Smooth join** aligns the selected curve's starting tangent with the previous
 move's ending tangent, preserving the selected handle's length. At the first
 curve it uses the starting heading. It supplies tangent-direction continuity;

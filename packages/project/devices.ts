@@ -1,0 +1,85 @@
+import { WHEEL_ROLES, type Device, type DeviceStep, type Project } from './schema.ts';
+import type { Issue } from './index.ts';
+
+export type DevicePreset = 'intake' | 'flywheel' | 'motor' | 'servo' | 'continuous-servo';
+export function createDevice(project: Project, preset: DevicePreset): Device {
+  const ids = new Set([
+    ...(project.robot.devices ?? []).map(device => device.id),
+    ...project.routine.steps.flatMap(step => step.type === 'device' ? [step.deviceId] : []),
+  ]);
+  let index = 1;
+  while (ids.has(`device-${index}`)) index++;
+  const labels = {intake:'Intake', flywheel:'Flywheel', motor:'Motor', servo:'Servo', 'continuous-servo':'Continuous servo'};
+  const base = {id:`device-${index}`, label:labels[preset], hardwareName:'', enabled:false,
+    mount:{...project.robot.geometry.poseOrigin, heading:0}, direction:1 as const};
+  if (preset === 'servo') return {...base, kind:'servo', minPosition:0, maxPosition:1, stopPosition:null};
+  if (preset === 'continuous-servo') return {...base, kind:'continuous-servo', maxPower:1};
+  return {...base, kind:'motor', mode:preset === 'flywheel' ? 'velocity' : 'power', maxPower:1,
+    zeroPowerBehavior:preset === 'flywheel' ? 'FLOAT' : 'BRAKE', countsPerRevolution:null, maxRpm:null, velocityPidf:null};
+}
+
+export function defaultDeviceCommand(device: Device): DeviceStep {
+  if (device.kind === 'servo') return {type:'device', deviceId:device.id, command:'position', value:device.minPosition};
+  return {type:'device', deviceId:device.id, command:device.kind === 'motor' && device.mode === 'velocity' ? 'velocity' : 'power', value:0};
+}
+
+export function deviceCommandUnit(device: Device): string {
+  return device.kind === 'servo' ? 'position 0–1' : device.kind === 'motor' && device.mode === 'velocity' ? 'RPM' : 'power −1–1';
+}
+
+/** Device validity is independent of drivetrain tuning and preserves disabled drafts. */
+export function validateDevices(project: Project): Issue[] {
+  const issues: Issue[] = [];
+  const add = (path:string, message:string, severity:Issue['severity']='error') => issues.push({path,message,severity});
+  const devices = project.robot.devices ?? [];
+  const ids = new Set<string>();
+  const names = new Set([...WHEEL_ROLES.map(role => project.robot.drive.motors[role].name), project.robot.imu.name,
+    ...(project.robot.localization.type !== 'drive-encoders' ? project.robot.localization.pods.map(pod => pod.name) : [])]);
+  for (const [index, device] of devices.entries()) {
+    const path = `robot.devices.${index}`;
+    const severity = device.enabled ? 'error' : 'warning';
+    const check = (field:string, valid:boolean, message:string) => { if (!valid) add(`${path}.${field}`, message, severity); };
+    if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(device.id) || ids.has(device.id)) add(`${path}.id`, 'Use a unique stable device identifier.');
+    ids.add(device.id);
+    check('label', device.label.trim().length > 0, 'Enter a device label.');
+    // A disabled device deliberately has no binding and may share a draft name.
+    if (device.enabled) {
+      check('hardwareName', !!device.hardwareName && device.hardwareName === device.hardwareName.trim()
+        && !/[\x00-\x1F\x7F]/u.test(device.hardwareName), 'Enter the exact Robot Controller hardware-map name.');
+      check('hardwareName', !names.has(device.hardwareName), 'This hardware name is already used by a drive motor, IMU, active odometry encoder, or another enabled device.');
+      names.add(device.hardwareName);
+    }
+    if (device.kind === 'servo') {
+      check('minPosition', device.minPosition >= 0 && device.minPosition <= 1, 'Enter a minimum servo position from 0 to 1.');
+      check('maxPosition', device.maxPosition >= 0 && device.maxPosition <= 1 && device.maxPosition > device.minPosition, 'Enter a maximum position from 0 to 1, greater than the minimum.');
+      check('stopPosition', device.stopPosition === null || (device.stopPosition >= device.minPosition && device.stopPosition <= device.maxPosition), 'Choose a stop position within the configured servo range, or leave it unset to hold the last position.');
+    } else {
+      if (device.kind === 'continuous-servo' || device.mode === 'power') check('maxPower', device.maxPower > 0 && device.maxPower <= 1, 'Enter a maximum power greater than 0 and at most 1.');
+      if (device.kind === 'motor' && device.mode === 'velocity') {
+        check('countsPerRevolution', device.countsPerRevolution !== null && device.countsPerRevolution > 0, 'Enter decoded encoder counts per mechanism revolution, including gearing.');
+        check('maxRpm', device.maxRpm !== null && device.maxRpm > 0, 'Enter a positive maximum mechanism speed in RPM.');
+        if (device.maxRpm !== null && device.countsPerRevolution !== null) check('maxRpm', Number.isFinite(device.maxRpm * device.countsPerRevolution / 60), 'Choose a speed and encoder scale that produce a finite ticks-per-second target.');
+        if (device.velocityPidf) for (const [key,value] of Object.entries(device.velocityPidf)) check(`velocityPidf.${key}`, value >= 0, 'Enter a nonnegative velocity PIDF coefficient.');
+      }
+    }
+  }
+  for (const [index, step] of project.routine.steps.entries()) {
+    if (step.type !== 'device') continue;
+    const path = `routine.steps.${index}`;
+    const device = devices.find(device => device.id === step.deviceId);
+    if (!device) { add(`${path}.deviceId`, 'Choose an existing device; the referenced device was removed or is missing.'); continue; }
+    if (!device.enabled) add(`${path}.deviceId`, `Enable and configure ${device.label} before using it in the route.`);
+    if (step.command === 'stop') {
+      if (step.value !== undefined) add(`${path}.value`, 'A stop command does not take a value.');
+      if (device.kind === 'servo' && device.stopPosition === null) add(`${path}.command`, 'Set a servo stop position first, or use a position command.');
+      continue;
+    }
+    const expected = defaultDeviceCommand(device).command;
+    if (step.command !== expected) add(`${path}.command`, `This device uses ${expected} commands. Update the action to match its control mode.`);
+    if (step.value === undefined) { add(`${path}.value`, 'Enter the device command value.'); continue; }
+    if (step.command === 'position' && device.kind === 'servo' && (step.value < device.minPosition || step.value > device.maxPosition)) add(`${path}.value`, 'Keep the target inside the configured servo position range.');
+    if (step.command === 'power' && device.kind !== 'servo' && Math.abs(step.value) > device.maxPower) add(`${path}.value`, 'Keep the power within this device’s configured limit.');
+    if (step.command === 'velocity' && device.kind === 'motor' && device.maxRpm !== null && Math.abs(step.value) > device.maxRpm) add(`${path}.value`, 'Keep the target RPM within this device’s configured speed limit.');
+  }
+  return issues;
+}

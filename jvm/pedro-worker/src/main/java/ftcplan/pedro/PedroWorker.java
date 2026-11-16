@@ -27,10 +27,11 @@ public final class PedroWorker {
     static final class Point { double x, y, heading; }
     static final class Constraints { double maxWheelVel, maxAngVel; }
     static final class Operation {
-        String type, headingMode;
+        String type, headingMode, deviceId, command;
         Point start, end;
         Point[] controls;
         double angle, seconds;
+        Double value;
     }
     static final class Motion { Point start; Constraints constraints; Operation[] operations; }
     static final class Request { String backend, projectRevision, configurationRevision; Motion motion; }
@@ -47,6 +48,18 @@ public final class PedroWorker {
             this.type = type; this.startTime = startTime; this.endTime = endTime;
         }
     }
+    static final class DeviceEvent {
+        double time;
+        String deviceId, command;
+        Double value;
+        DeviceEvent(double time, String deviceId, String command, Double value) {
+            if (deviceId == null || deviceId.trim().isEmpty()) throw new IllegalArgumentException("Missing device ID");
+            if (command == null || !List.of("power", "velocity", "position", "stop").contains(command)) throw new IllegalArgumentException("Unsupported device command");
+            if (!"stop".equals(command) && (value == null || !Double.isFinite(value))) throw new IllegalArgumentException("Device command value must be finite");
+            this.time = time; this.deviceId = deviceId; this.command = command;
+            this.value = "stop".equals(command) ? null : value;
+        }
+    }
     static final class Result {
         String backend = "pedro-3.0.2", timing = "estimated";
         String projectRevision, configurationRevision;
@@ -54,13 +67,16 @@ public final class PedroWorker {
         List<Sample> samples = new ArrayList<>();
         List<Phase> phases = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
+        List<DeviceEvent> deviceEvents = new ArrayList<>();
     }
     static final class Segment {
         int kind;
         double value;
         Path path;
+        DeviceEvent device;
         Segment(Path path) { this.path = path; }
         Segment(int kind, double value) { this.kind = kind; this.value = value; }
+        Segment(DeviceEvent device) { this.kind = 3; this.device = device; }
     }
 
     private static void finite(double value, String label) {
@@ -124,6 +140,10 @@ public final class PedroWorker {
                     finite(operation.seconds, "Wait duration");
                     if (operation.seconds < 0) throw new IllegalArgumentException("Wait duration must be nonnegative");
                     segments.add(new Segment(2, operation.seconds));
+                    break;
+                case "device":
+                    flush(segments, moves);
+                    segments.add(new Segment(new DeviceEvent(0, operation.deviceId, operation.command, operation.value)));
                     break;
                 default: throw new IllegalArgumentException("Unsupported Pedro operation: " + operation.type);
             }
@@ -233,10 +253,12 @@ public final class PedroWorker {
                     double fraction = (double) i / count;
                     add(result, new Sample(startTime + fraction * duration, initial.x, initial.y, initial.heading + fraction * segment.value));
                 }
-            } else {
+            } else if (segment.kind == 2) {
                 add(result, new Sample(startTime + segment.value, initial.x, initial.y, initial.heading));
+            } else if (segment.kind == 3) {
+                result.deviceEvents.add(new DeviceEvent(startTime, segment.device.deviceId, segment.device.command, segment.device.value));
             }
-            result.phases.add(new Phase(segment.kind == 0 ? "trajectory" : segment.kind == 1 ? "turn" : "wait", startTime, last(result).time));
+            result.phases.add(new Phase(segment.kind == 0 ? "trajectory" : segment.kind == 1 ? "turn" : segment.kind == 2 ? "wait" : "device", startTime, last(result).time));
         }
         result.duration = last(result).time;
         return result;
@@ -254,11 +276,19 @@ public final class PedroWorker {
         int[] kinds = (int[]) route.getMethod("kinds").invoke(null);
         double[] values = (double[]) route.getMethod("values").invoke(null);
         if (kinds.length != values.length) throw new IllegalStateException("Generated route arrays differ in length");
+        String[] deviceIds = null, commands = null;
+        for (int kind : kinds) if (kind == 3) {
+            deviceIds = (String[]) route.getMethod("deviceIds").invoke(null);
+            commands = (String[]) route.getMethod("commands").invoke(null);
+            if (deviceIds.length != kinds.length || commands.length != kinds.length) throw new IllegalStateException("Generated device arrays differ in length");
+            break;
+        }
         List<Segment> plan = new ArrayList<>();
         int nextPath = 0;
         for (int i = 0; i < kinds.length; i++) {
             if (kinds[i] == 0) plan.add(new Segment(paths[nextPath++]));
             else if (kinds[i] == 1 || kinds[i] == 2) plan.add(new Segment(kinds[i], values[i]));
+            else if (kinds[i] == 3) plan.add(new Segment(new DeviceEvent(0, deviceIds[i], commands[i], values[i])));
             else throw new IllegalStateException("Unknown generated route step");
         }
         if (nextPath != paths.length) throw new IllegalStateException("Unused generated path");
@@ -267,7 +297,7 @@ public final class PedroWorker {
 
     static final class Parity {
         String backend = "pedro-3.0.2";
-        int samples, phases;
+        int samples, phases, deviceEvents;
         double duration, maximumTimeError, maximumPositionError, maximumHeadingError;
     }
 
@@ -283,8 +313,17 @@ public final class PedroWorker {
                 throw new IllegalStateException("Generated route differs in operation sequence");
             }
         }
+        if (expected.deviceEvents.size() != actual.deviceEvents.size()) throw new IllegalStateException("Generated route differs in device action count");
+        for (int i = 0; i < expected.deviceEvents.size(); i++) {
+            DeviceEvent a = expected.deviceEvents.get(i), b = actual.deviceEvents.get(i);
+            if (!a.deviceId.equals(b.deviceId) || !a.command.equals(b.command) || Math.abs(a.time - b.time) > 1e-8
+                    || (a.value == null ? b.value != null : b.value == null || Math.abs(a.value - b.value) > 1e-8)) {
+                throw new IllegalStateException("Generated route differs in device action order, value, or timing");
+            }
+        }
         Parity parity = new Parity();
         parity.samples = expected.samples.size(); parity.phases = expected.phases.size(); parity.duration = expected.duration;
+        parity.deviceEvents = expected.deviceEvents.size();
         for (int i = 0; i < expected.samples.size(); i++) {
             Sample a = expected.samples.get(i), b = actual.samples.get(i);
             parity.maximumTimeError = Math.max(parity.maximumTimeError, Math.abs(a.time - b.time));

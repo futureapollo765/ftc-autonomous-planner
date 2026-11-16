@@ -81,7 +81,7 @@ export function smoothBezierJoin(project: Project, index: number) {
   let bodyHeading = project.routine.start.heading;
   let direction = bodyHeading;
   for (const previous of project.routine.steps.slice(0, index)) {
-    if (previous.type === 'turn' || previous.type === 'wait') {
+    if (previous.type === 'turn' || previous.type === 'wait' || previous.type === 'device') {
       if (previous.type === 'turn') bodyHeading += previous.angle;
       // A stopped block has no travel tangent to join. Start in the robot's current direction.
       direction = bodyHeading;

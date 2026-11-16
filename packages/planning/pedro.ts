@@ -1,5 +1,6 @@
 import { configurationHash, projectHash, validateProject, type Project, type Pose, type Point } from '../project/index.ts';
 import { headingDelta } from '../geometry/index.ts';
+import type { DeviceOperation } from './index.ts';
 
 export type PedroMove = {
   type: 'line' | 'bezier';
@@ -8,7 +9,7 @@ export type PedroMove = {
   controls: Point[];
   headingMode: 'constant' | 'linear' | 'tangent';
 };
-export type PedroOperation = PedroMove | { type: 'turn'; angle: number } | { type: 'wait'; seconds: number };
+export type PedroOperation = PedroMove | { type: 'turn'; angle: number } | { type: 'wait'; seconds: number } | DeviceOperation;
 export type ResolvedPedroMotion = {
   units: { distance: 'inches'; angle: 'radians'; time: 'seconds' };
   start: Pose;
@@ -31,7 +32,7 @@ export function resolvedGeometryWarnings(motion: ResolvedPedroMotion): string[] 
     if (operation.type === 'turn') {
       heading += operation.angle;
       adjacentMove = false;
-    } else if (operation.type === 'wait') {
+    } else if (operation.type === 'wait' || operation.type === 'device') {
       adjacentMove = false;
     } else {
       const toward = operation.type === 'bezier' ? operation.controls[0] : operation.end;
@@ -74,7 +75,7 @@ export function resolvePedroProject(project: Project): PedroCompilationRequest {
       previous = { ...previous, heading: previous.heading + step.angle };
       return { ...step };
     }
-    if (step.type === 'wait') return { ...step };
+    if (step.type === 'wait' || step.type === 'device') return { ...step };
     const start = { ...previous };
     const controls: Point[] = [];
     let headingMode: PedroMove['headingMode'] = 'constant';

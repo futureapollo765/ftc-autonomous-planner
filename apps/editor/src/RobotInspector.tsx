@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import {
   acknowledgeCalibration, CALIBRATION_KEYS, calibrationStatus, HUB_FACINGS, WHEEL_ROLES,
 } from '../../../packages/project/index.ts'
@@ -10,6 +10,7 @@ import {
 import type { IdealMotion } from '../../../packages/geometry/index.ts'
 import './robot-inspector.css'
 import { PedroSettings } from './PedroSettings.tsx'
+import { DeviceInspector } from './DeviceInspector.tsx'
 
 interface RobotInspectorProps {
   project: Project
@@ -60,8 +61,26 @@ function NumberEditor({ label, value, onValueChange, onClear }: NumberEditorProp
   </label>
 }
 
-function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMotion, selectedPod: number) {
+function robotViewport(canvas: HTMLCanvasElement, project: Project) {
   const { width, height } = canvas.getBoundingClientRect()
+  const { geometry, localization } = project.robot
+  const tireExtent = (key: 'x' | 'y') => Math.max(...WHEEL_ROLES.map(role => {
+    const wheel = geometry.wheels[role]
+    return Math.abs(wheel[key]) + Math.abs(wheel.diameter) / 2
+  }))
+  const podExtent = (key: 'x' | 'y') => Math.max(0, ...localization.pods.map(pod =>
+    Math.abs(pod[key]) + Math.abs(pod.diameter) / 2))
+  const deviceExtent = (key: 'x' | 'y') => Math.max(0, ...(project.robot.devices ?? []).map(device => Math.abs(device.mount[key]) + 2))
+  const scale = Math.min(width * 0.66 / Math.max(geometry.width, tireExtent('y') * 2, podExtent('y') * 2, deviceExtent('y') * 2, 1),
+    height * 0.72 / Math.max(geometry.length, tireExtent('x') * 2, podExtent('x') * 2, deviceExtent('x') * 2, 1))
+  const screen = ({ x, y }: Point): Point => ({ x: width / 2 - y * scale, y: height / 2 - x * scale })
+  return { width, height, scale, screen }
+}
+
+type DeviceDrag = Point & { id: string; grab: Point }
+
+function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMotion, selectedPod: number, selectedDevice?: string, drag?: DeviceDrag) {
+  const { width, height, scale, screen } = robotViewport(canvas, project)
   if (width === 0 || height === 0) return
   const density = window.devicePixelRatio || 1
   canvas.width = Math.round(width * density)
@@ -70,17 +89,7 @@ function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMot
   if (!context) return
   context.setTransform(density, 0, 0, density, 0, 0)
   context.clearRect(0, 0, width, height)
-
   const { geometry, localization } = project.robot
-  const tireExtent = (key: 'x' | 'y') => Math.max(...WHEEL_ROLES.map(role => {
-    const wheel = geometry.wheels[role]
-    return Math.abs(wheel[key]) + Math.abs(wheel.diameter) / 2
-  }))
-  const podExtent = (key: 'x' | 'y') => Math.max(0, ...localization.pods.map(pod =>
-    Math.abs(pod[key]) + Math.abs(pod.diameter) / 2))
-  const scale = Math.min(width * 0.66 / Math.max(geometry.width, tireExtent('y') * 2, podExtent('y') * 2, 1),
-    height * 0.72 / Math.max(geometry.length, tireExtent('x') * 2, podExtent('x') * 2, 1))
-  const screen = ({ x, y }: Point): Point => ({ x: width / 2 - y * scale, y: height / 2 - x * scale })
   const stroke = (from: Point, to: Point) => {
     context.beginPath()
     context.moveTo(from.x, from.y)
@@ -186,21 +195,94 @@ function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMot
     context.textAlign = 'left'
     context.fillText(`O${index + 1}`, center.x + 9, center.y + 4)
   })
+  ;(project.robot.devices ?? []).forEach((device, index) => {
+    const mount = drag?.id === device.id ? { ...device.mount, x: drag.x, y: drag.y } : device.mount
+    const center = screen(mount)
+    const active = device.id === selectedDevice
+    const deviceColor = active ? '#ffc97a' : device.enabled ? accent : muted
+    context.fillStyle = '#17212c'
+    context.strokeStyle = deviceColor
+    context.lineWidth = active ? 2 : 1
+    context.setLineDash(device.enabled ? [] : [3, 2])
+    context.beginPath()
+    if (device.kind === 'motor') context.arc(center.x, center.y, 7, 0, Math.PI * 2)
+    else context.rect(center.x - 6, center.y - 6, 12, 12)
+    context.fill()
+    context.stroke()
+    context.setLineDash([])
+    const orientation = { x: -Math.sin(mount.heading), y: -Math.cos(mount.heading) }
+    const tip = { x: center.x + orientation.x * 19, y: center.y + orientation.y * 19 }
+    stroke(center, tip)
+    stroke(tip, { x: tip.x - orientation.x * 5 - orientation.y * 3, y: tip.y - orientation.y * 5 + orientation.x * 3 })
+    stroke(tip, { x: tip.x - orientation.x * 5 + orientation.y * 3, y: tip.y - orientation.y * 5 - orientation.x * 3 })
+    context.fillStyle = deviceColor
+    context.textAlign = 'left'
+    context.font = '600 11px ui-monospace, monospace'
+    context.fillText(`D${index + 1}`, center.x + 10, center.y + 4)
+  })
 }
 
-function RobotDiagram({ project, motion, selectedPod }: { project: Project; motion: IdealMotion; selectedPod: number }) {
+function RobotDiagram({ project, motion, selectedPod, selectedDevice, onSelectDevice, onMoveDevice, placing, onPlaced }: {
+  project: Project; motion: IdealMotion; selectedPod: number; selectedDevice?: string
+  onSelectDevice: (id: string) => void; onMoveDevice: (id: string, point: Point) => void
+  placing: boolean; onPlaced: () => void
+}) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const [drag, setDrag] = useState<DeviceDrag>()
+  const pointer = (event: PointerEvent<HTMLCanvasElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const { width, height, scale } = robotViewport(event.currentTarget, project)
+    return { x: (height / 2 - event.clientY + bounds.top) / scale, y: (width / 2 - event.clientX + bounds.left) / scale }
+  }
   useEffect(() => {
     const element = canvas.current
     if (!element) return
-    const render = () => drawRobot(element, project, motion, selectedPod)
+    const render = () => drawRobot(element, project, motion, selectedPod, selectedDevice, drag)
     const observer = new ResizeObserver(render)
     observer.observe(element)
     render()
     return () => observer.disconnect()
-  }, [project, motion, selectedPod])
-  return <canvas ref={canvas} className="robot-diagram" role="img"
-    aria-label="Top-down chassis with the designated front, pose origin, wheel positions, roller slopes, ideal wheel directions and odometry wheel placements" />
+  }, [project, motion, selectedPod, selectedDevice, drag])
+  return <canvas ref={canvas} className={`robot-diagram${placing ? ' device-placing' : ''}`} role="img"
+    tabIndex={(project.robot.devices?.length ?? 0) > 0 ? 0 : undefined}
+    aria-label="Top-down chassis with the designated front, pose origin, wheel positions, roller slopes, ideal wheel directions, odometry wheels and custom device placements"
+    aria-describedby={project.robot.devices?.length ? 'device-diagram-help' : undefined}
+    onPointerDown={event => {
+      if (event.button !== 0) return
+      const point = pointer(event)
+      const { scale } = robotViewport(event.currentTarget, project)
+      const devices = [...(project.robot.devices ?? [])].sort((a, b) => Number(b.id === selectedDevice) - Number(a.id === selectedDevice))
+      const hit = placing ? devices.find(device => device.id === selectedDevice) : devices.find(device => Math.hypot(point.x - device.mount.x, point.y - device.mount.y) * scale < 14)
+      if (!hit) return
+      event.preventDefault()
+      event.currentTarget.focus()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      onSelectDevice(hit.id)
+      const grab = placing ? { x: 0, y: 0 } : { x: hit.mount.x - point.x, y: hit.mount.y - point.y }
+      setDrag({ id: hit.id, grab, ...(placing ? point : hit.mount) })
+    }}
+    onPointerMove={event => {
+      if (drag) { const point = pointer(event); setDrag({ ...drag, x: point.x + drag.grab.x, y: point.y + drag.grab.y }) }
+    }}
+    onPointerUp={event => {
+      if (!drag) return
+      const point = pointer(event)
+      if (Number.isFinite(point.x) && Number.isFinite(point.y)) onMoveDevice(drag.id, { x: point.x + drag.grab.x, y: point.y + drag.grab.y })
+      setDrag(undefined)
+      onPlaced()
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }}
+    onPointerCancel={() => { setDrag(undefined); onPlaced() }}
+    onKeyDown={event => {
+      const device = project.robot.devices?.find(device => device.id === selectedDevice)
+      const directions: Record<string, Point> = { ArrowUp: { x: 1, y: 0 }, ArrowDown: { x: -1, y: 0 }, ArrowLeft: { x: 0, y: 1 }, ArrowRight: { x: 0, y: -1 } }
+      if (device && directions[event.key]) {
+        event.preventDefault()
+        const step = event.shiftKey ? 1 : 0.25
+        onMoveDevice(device.id, { x: device.mount.x + directions[event.key].x * step, y: device.mount.y + directions[event.key].y * step })
+      }
+      if (event.key === 'Escape') { setDrag(undefined); onPlaced() }
+    }} />
 }
 
 const calibrationLabels: Record<typeof CALIBRATION_KEYS[number], string> = {
@@ -222,6 +304,9 @@ export function RobotInspector({ project, onChange }: RobotInspectorProps) {
   const [motion, setMotion] = useState<IdealMotion>('forward')
   const [wheelRole, setWheelRole] = useState<WheelRole>('frontLeft')
   const [selectedPod, setSelectedPod] = useState(0)
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string>()
+  const [placingDevice, setPlacingDevice] = useState(false)
+  const selectedDevice = project.robot.devices?.find(device => device.id === selectedDeviceId) ?? project.robot.devices?.[0]
   const { robot, ui, calibration, limits } = project
   const { geometry, imu, drive, localization } = robot
   const dimensions = physicalDriveDimensions(geometry)
@@ -299,7 +384,13 @@ export function RobotInspector({ project, onChange }: RobotInspectorProps) {
       <span className="muted">4-wheel mecanum</span>
     </div>
     <div className="robot-stage">
-      <RobotDiagram project={project} motion={motion} selectedPod={podIndex} />
+      <RobotDiagram project={project} motion={motion} selectedPod={podIndex} selectedDevice={selectedDevice?.id}
+        placing={placingDevice} onPlaced={() => setPlacingDevice(false)} onSelectDevice={setSelectedDeviceId}
+        onMoveDevice={(id, point) => onChange(draft => {
+          const device = draft.robot.devices?.find(device => device.id === id)
+          if (device) device.mount = { ...device.mount, x: Math.round(point.x * 100) / 100, y: Math.round(point.y * 100) / 100 }
+        })} />
+      {!!project.robot.devices?.length && <p className="device-diagram-help" id="device-diagram-help">Drag a D marker to place a device. With the diagram focused, arrow keys move the selected device ¼ inch; Shift moves 1 inch.</p>}
       <div className="robot-motion" role="group" aria-label="Ideal motion">
         {motions.map(([id, label]) =>
           <button className="button" type="button" key={id} aria-pressed={id === motion} onClick={() => setMotion(id)}>{label}</button>)}
@@ -315,6 +406,12 @@ export function RobotInspector({ project, onChange }: RobotInspectorProps) {
         </tbody>
       </table>
     </div>
+
+    <DeviceInspector project={project} selectedId={selectedDevice?.id} onSelect={id => { setSelectedDeviceId(id); setPlacingDevice(false) }}
+      onChange={onChange} placing={placingDevice} onPlace={() => {
+        setPlacingDevice(value => !value)
+        document.querySelector<HTMLCanvasElement>('.robot-diagram')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      }} />
 
     <details open>
       <summary>Chassis and wheels</summary>

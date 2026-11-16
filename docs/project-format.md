@@ -12,6 +12,24 @@ Line steps specify an absolute endpoint and hold robot heading. The resolver com
 
 Pedro `bezier` steps store absolute `x`, `y`, `control1: {x,y}`, `control2: {x,y}` and `headingMode` (`constant`, `linear`, or `tangent`). The previous endpoint supplies the start. Linear mode requires `endHeading` and takes the shortest rotation; use explicit turns for full revolutions. Tangent mode follows the curve's travel direction. Moving an endpoint carries its attached handles. Smooth join aligns the outgoing handle with the incoming travel tangent. Road Runner rejects these explicit cubic steps. See [Pedro compatibility](pedro.md) for continuity and timing limits.
 
+## Custom devices
+
+Optional `robot.devices` is an array of mechanism definitions; absence preserves legacy projects. Every definition has a stable `id`, display `label`, `hardwareName`, `enabled`, `direction` (`1` or `-1`), and `mount: {x,y,heading}`. Mount coordinates are stored relative to chassis center in inches and radians, like wheel positions. The inspector displays offsets relative to the pose origin. Mounts are visual references, not actuator kinematics or odometry inputs.
+
+The `kind` discriminator selects these fields:
+
+| Kind | Configuration |
+| --- | --- |
+| `motor` | `mode` (`power` or `velocity`), `maxPower`, `zeroPowerBehavior` (`BRAKE` or `FLOAT`), nullable `countsPerRevolution`, nullable `maxRpm`, nullable `velocityPidf: {p,i,d,f}` |
+| `servo` | `minPosition`, `maxPosition`, nullable `stopPosition` in logical 0–1 units |
+| `continuous-servo` | `maxPower` |
+
+Velocity counts mean decoded counts per mechanism/output-shaft revolution, including gearing. Velocity targets use RPM and convert to ticks/second at the SDK boundary. Optional PIDF values are native FTC velocity-loop coefficients. Motor power and continuous-servo power use -1 to +1; the route editor displays percentages. Unused motor-mode settings remain stored but are not used by that mode. Disabled device drafts may be incomplete and are not bound by generated code.
+
+A `device` route step stores `deviceId`, `command` (`power`, `velocity`, `position`, or `stop`) and a finite `value` for every command except `stop`. The command must match the enabled device's type/mode and configured limits. A positional-servo `stop` requires a configured stop position. Missing references, disabled referenced devices, incompatible commands and out-of-range targets are validation errors. Deleting a definition does not silently delete its route actions.
+
+Device actions have zero duration, retain array order, and end the current moving path block in both backends. Commands run after the previous motion step finishes under the selected backend's completion rules; physical endpoint accuracy still depends on tracking. Outputs persist through later moves and waits until changed or cleaned up; actions do not wait for measured motor speed or servo completion. Preview `deviceEvents` retain each event's `time`, `deviceId`, `command` and optional `value`. Commanded preview state does not model mechanism physics. See [custom-device behavior](devices.md) for the runtime lifecycle and ownership rules.
+
 ## Drive geometry and counts
 
 Wheelbase is the front-to-rear spacing between axle centers. Physical track width is the left-to-right wheel-center spacing. The executable profile supports a rectangular, axis-aligned, equal-diameter four-wheel layout with the pose origin centered among the wheels. With the robot front treated as +x, the visible top roller axles have a positive `dy/dx` slope at front-left and back-right and a negative slope at front-right and back-left.
@@ -36,4 +54,4 @@ Recording a calibration as assumed or measured associates it with the current ro
 
 Optional `pedroCalibration` holds independent Foresight tuning, provenance and calibration basis. It uses inches, radians, seconds and normalized motor power; it never reinterprets Road Runner gains. Pedro drive-encoder mode also uses the existing forward/lateral inches-per-tick scales. Tracking-wheel mode uses each wheel's scale and needs no Road Runner calibration. Pedro preview uses geometry and nominal limits, while export requires complete, reviewed Pedro tuning. Its angular limits describe playback estimates, not enforced robot constraints. Full parameter units and assumptions appear in [the Pedro guide](pedro.md).
 
-SHA-256 project revisions cover the complete canonical project. Configuration revisions cover the robot, calibration, optional Pedro calibration, limits, and export target. Canonical JSON sorts object keys and preserves array order.
+SHA-256 project revisions cover the complete canonical project. Configuration revisions cover the robot (including optional devices), calibration, optional Pedro calibration, limits, and export target. Device settings and mounts do not change the drivetrain calibration basis. Route command values and ordering change the project revision without changing the configuration revision. Canonical JSON sorts object keys and preserves array order.

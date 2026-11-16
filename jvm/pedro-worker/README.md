@@ -17,6 +17,15 @@ the full angle of explicit turn commands. The exported route is compiled and
 sampled through the same core library by the `verify` command; both samples and
 operation boundaries must agree.
 
+Device commands end the current compound path and become zero-duration `device`
+phases. The result's `deviceEvents` preserves their IDs, command values, order and
+estimated times, including several commands at the same time and routes with
+only device commands. Commands latch while later motion proceeds. This reports
+the authored command schedule, not flywheel spin-up, servo travel, sensor feedback
+or mechanism physics. Robot cleanup at completion is handled by the generated
+runtime rather than an extra authored event. The generated-route parity check
+also verifies device payloads and their exact positions in the motion sequence.
+
 ## Timing is estimated
 
 Pedro is a feedback path follower, not a desktop time-profile generator. Preview
