@@ -1,0 +1,25 @@
+# Project format and frames
+
+The version 1 JSON file is the authority for the editor, preview, and export. It stores distances in inches, angles in radians, and durations in seconds. The editor can display inches or millimeters and degrees or radians. Version 1 accepts a single project per file. Saving preserves fields with out-of-range values so incomplete edits can be resumed. Validation reports the affected field paths. Unknown calibration values serialize as JSON null.
+
+Field coordinates are fixed at field center, with +X right and +Y up in the reference view. Heading zero faces field +X and increases counterclockwise. Screen Y increases downward, so screen conversion negates the field Y displacement. The body frame uses +x forward, +y left, and +z up. Wheel positions and the pose origin are stored relative to footprint center in those axes. Footprint drawing subtracts the pose origin before rotating and translating chassis points. Road Runner uses the same planar units and axes for the supported chassis.
+
+FTC’s configured universal IMU reports robot-centric axes with +X right, +Y forward, and +Z up. A planner body vector `(x, y, z)` corresponds to FTC `(-y, x, z)`. Both frames share the positive counterclockwise yaw sense. The SDK applies the supplied Hub mounting adjustment. The localizer uses successive yaw deltas to update the initialized field heading. Set the logo and USB faces perpendicular to each other. [FIRST universal IMU documentation](https://ftc-docs.firstinspires.org/en/latest/programming_resources/imu/imu.html#axes-definition)
+
+Line steps specify an absolute endpoint and hold robot heading. The resolver computes travel direction from successive positions. Spline steps in the JSON specify an endpoint and separate start and end travel tangents and also hold robot heading. A turn is a signed relative rotation and retains the full number of radians. Software uses a wrapped angle difference only when observing successive absolute headings.
+
+## Drive geometry and counts
+
+Wheelbase is the front-to-rear spacing between axle centers. Physical track width is the left-to-right wheel-center spacing. The executable profile supports a rectangular, axis-aligned, equal-diameter four-wheel layout with the pose origin centered among the wheels. With the robot front treated as +x, the visible top roller axles have a positive `dy/dx` slope at front-left and back-right and a negative slope at front-right and back-left.
+
+The motor direction changes the SDK motor’s power and encoder reading conventions. The independent encoder direction is defined against SDK motor Forward, with the SDK motor-type behavior still in effect. Road Runner’s `RawEncoder` removes operational motor direction from SDK readings before applying encoder direction. The inspector reports the expected signs for the supported mecanum layout and assumes the entered directions match the robot. Decoder counts are counts per motor shaft revolution. Multiplying by motor shaft revolutions per wheel revolution yields decoded counts per wheel revolution. Keep encoder hardware-map bindings at the configured motor ports. [FTC RobotCore 11.0.0 source](https://repo.maven.apache.org/maven2/org/firstinspires/ftc/RobotCore/11.0.0/RobotCore-11.0.0-sources.jar) · [Road Runner FTC 0.1.25 source](https://maven.brott.dev/com/acmerobotics/roadrunner/ftc/0.1.25/ftc-0.1.25-sources.jar)
+
+Tracking pod positions can be stored for a future adapter. Their rolling directions are counterclockwise from robot +x. Signed offset is the coefficient of counterclockwise rotation in that pod’s rolling distance, `x sin(θ) − y cos(θ)`, using positions relative to the pose origin. Two-pod localization is unavailable for export.
+
+## Calibration
+
+Forward and lateral distance per tick and effective track width are Road Runner measurements or explicit assumptions. These values are independent of the physical wheelbase and track width. The forward-to-lateral scale ratio is the kinematics’ lateral multiplier. Maximum wheel velocity, profile acceleration bounds, and angular limits constrain commanded timing. Feedforward uses volts, volts·seconds/inch, and volts·seconds²/inch. For a quickstart coefficient expressed per encoder tick, divide by the forward inches-per-tick value to convert to the project units. [Road Runner tuning guide](https://rr.brott.dev/docs/v1-0/tuning/)
+
+Recording a calibration as assumed or measured associates it with the current robot geometry, drive bindings, encoder settings, localizer, and IMU setup. Changes to those inputs make the calibration stale. Route edits, display preferences, and wiring-reference notes do not change the calibration basis. Stale kinematic values can preview the commanded path with a warning. Review and record the calibration again for export. The example is explicitly assumed and requires measurement and tuning before robot use.
+
+SHA-256 project revisions cover the complete canonical project. Configuration revisions cover the robot, calibration, limits, and export target. Canonical JSON sorts object keys and preserves array order.

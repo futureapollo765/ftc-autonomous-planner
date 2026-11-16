@@ -1,0 +1,499 @@
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap");
+:root {
+  font-family: "DM Sans", system-ui, sans-serif;
+  color: #e3eaf1;
+  background: #10171f;
+  font-synthesis: none;
+  color-scheme: dark;
+  font-size: 14px;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input,
+select {
+  font: inherit;
+}
+button {
+  border: 1px solid #35424e;
+  background: #202c38;
+  color: #dce7ef;
+  padding: 9px 13px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+button:hover {
+  background: #2a3c4b;
+  border-color: #6a8399;
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+button.active,
+button.selected {
+  border-color: #5ee5b9;
+  background: #223e3c;
+  color: #a3f4d9;
+}
+button.primary {
+  background: #5ee5b9;
+  border-color: #5ee5b9;
+  color: #09291f;
+  font-weight: 700;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid #86f6cf;
+  outline-offset: 3px;
+}
+input,
+select {
+  background: #131d26;
+  border: 1px solid #35424e;
+  border-radius: 5px;
+  padding: 8px 9px;
+  width: 100%;
+  color: #ecf3f9;
+}
+input[type="number"] {
+  font-family: "IBM Plex Mono", monospace;
+}
+input[type="range"] {
+  padding: 0;
+  accent-color: #5ee5b9;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 22px 28px;
+  border-bottom: 1px solid #2d3945;
+  gap: 20px;
+  background: #141e28;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.3px;
+}
+.brand small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: #8c9eaf;
+  letter-spacing: 0;
+  margin-top: 4px;
+}
+.brand-mark {
+  display: grid;
+  place-items: center;
+  border: 1px solid #3c6b61;
+  color: #72e7be;
+  border-radius: 8px;
+  font-size: 30px;
+  height: 42px;
+  width: 42px;
+}
+.header-actions {
+  display: flex;
+  gap: 8px;
+}
+.project-bar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 14px 28px;
+  border-bottom: 1px solid #2d3945;
+}
+.project-name {
+  width: 265px;
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 5px 0;
+  font-weight: 600;
+}
+.project-name:focus {
+  padding-left: 8px;
+  background: #17212b;
+}
+.history {
+  margin-left: auto;
+  display: flex;
+  gap: 7px;
+}
+.history button {
+  padding: 6px 11px;
+  font-size: 12px;
+}
+main {
+  display: grid;
+  grid-template-columns: 365px minmax(0, 1fr);
+  max-width: 1600px;
+  margin: auto;
+  min-height: 750px;
+}
+.inspector {
+  border-right: 1px solid #2d3945;
+  background: #141e28;
+  max-height: calc(100vh - 152px);
+  overflow: auto;
+  min-height: 720px;
+}
+.inspector nav {
+  display: flex;
+  gap: 5px;
+  padding: 16px;
+  position: sticky;
+  top: 0;
+  background: #141e28;
+  z-index: 2;
+  border-bottom: 1px solid #2d3945;
+}
+.inspector nav button {
+  flex: 1;
+  font-size: 12px;
+  padding: 9px;
+}
+.section {
+  padding: 19px 20px;
+  border-bottom: 1px solid #2d3945;
+}
+.section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 13px;
+}
+.section-title h2 {
+  margin: 0;
+}
+.section-title button {
+  font-size: 11px;
+  padding: 5px 8px;
+}
+h1,
+h2,
+h3,
+p {
+  margin-top: 0;
+}
+h1 {
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.5px;
+  margin-bottom: 6px;
+}
+h2 {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 15px;
+  letter-spacing: 0.15px;
+}
+h3 {
+  font-size: 13px;
+  font-weight: 500;
+}
+p {
+  line-height: 1.6;
+}
+.muted {
+  color: #99aabb;
+  font-size: 12px;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #acbbca;
+  font-size: 11px;
+}
+.field input,
+.field select {
+  font-size: 12px;
+}
+.fields .field:last-child:nth-child(odd) {
+  grid-column: 1/-1;
+}
+.step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.step {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  text-align: left;
+  width: 100%;
+  padding: 12px;
+}
+.step-symbol {
+  font-size: 21px;
+  color: #7ae6c3;
+  min-width: 22px;
+}
+.step small {
+  display: block;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10px;
+  color: #a5b8c7;
+  margin-top: 5px;
+}
+.step-index {
+  margin-left: auto;
+  color: #8fa0ae;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+}
+.add-actions {
+  display: flex;
+  gap: 7px;
+  margin-top: 12px;
+}
+.add-actions button {
+  flex: 1;
+  font-size: 12px;
+  padding: 8px 5px;
+}
+details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+}
+details[open] > summary {
+  margin-bottom: 17px;
+}
+.workspace {
+  padding: 26px 32px 22px;
+  min-width: 0;
+  max-width: 1100px;
+  width: 100%;
+  justify-self: center;
+}
+.workspace-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.workspace-heading button {
+  font-size: 12px;
+}
+.workspace-heading p {
+  margin: 0;
+}
+.field-canvas {
+  display: block;
+  width: min(100%, 660px);
+  height: auto;
+  margin-inline: auto;
+  aspect-ratio: 1;
+  touch-action: none;
+  cursor: grab;
+}
+.field-canvas.adding {
+  cursor: crosshair;
+}
+.canvas-caption {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #94a6b7;
+  margin-top: -4px;
+  padding-bottom: 22px;
+}
+.playback {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-top: 1px solid #2d3945;
+  padding-top: 20px;
+}
+.playback input {
+  flex: 1;
+}
+.play-button {
+  min-width: 78px;
+  background: #254e43;
+  border-color: #366658;
+  color: #a3f7d7;
+}
+.time {
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.trajectory-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 18px;
+  font-size: 12px;
+}
+.trajectory-status strong {
+  font-weight: 500;
+}
+.trajectory-status small {
+  display: block;
+  color: #90a4b7;
+  margin-top: 5px;
+  max-width: 600px;
+  overflow-wrap: anywhere;
+}
+.status-dot {
+  border-radius: 50%;
+  background: #d5b275;
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+}
+.status-dot.ready {
+  background: #5ee5b9;
+  box-shadow: 0 0 12px #5ee5b933;
+}
+.pose-readout {
+  margin-left: auto;
+  color: #a0b3c6;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.validation {
+  padding: 15px 28px;
+  border-top: 1px solid #34404b;
+  background: #182029;
+}
+.validation ul {
+  padding-left: 20px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.warning {
+  color: #dbc292;
+}
+.error {
+  color: #f1a29a;
+}
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 28px;
+  background: #1e3832;
+  color: #b2f5df;
+  font-size: 12px;
+}
+.notice button {
+  padding: 2px 9px;
+  background: transparent;
+  border: 0;
+  font-size: 20px;
+}
+.text-button {
+  background: transparent;
+}
+footer {
+  max-width: 1600px;
+  margin: auto;
+}
+.robot-inspector canvas {
+  width: 100%;
+}
+@media (min-width: 1600px) {
+  header,
+  .project-bar {
+    padding-left: calc((100vw - 1544px) / 2);
+    padding-right: calc((100vw - 1544px) / 2);
+  }
+}
+@media (max-width: 1000px) {
+  main {
+    grid-template-columns: 315px minmax(0, 1fr);
+  }
+  .workspace {
+    padding: 22px 18px;
+  }
+  .pose-readout {
+    display: none;
+  }
+  .project-bar > .muted {
+    display: none;
+  }
+  .workspace-heading {
+    gap: 15px;
+  }
+  .workspace-heading button {
+    max-width: 140px;
+  }
+  .fields {
+    gap: 9px;
+  }
+}
+@media (max-width: 720px) {
+  header {
+    align-items: flex-start;
+    flex-direction: column;
+    padding: 18px;
+  }
+  .header-actions {
+    width: 100%;
+  }
+  .header-actions button {
+    flex: 1;
+    font-size: 12px;
+    padding: 8px;
+  }
+  .project-bar {
+    padding: 10px 18px;
+  }
+  .project-name {
+    width: 200px;
+  }
+  main {
+    display: flex;
+    flex-direction: column;
+  }
+  .workspace {
+    order: -1;
+    padding: 20px 16px;
+  }
+  .field-canvas {
+    max-height: none;
+  }
+  .inspector {
+    max-height: none;
+    min-height: 0;
+    border-right: 0;
+    border-top: 1px solid #2d3945;
+  }
+  .canvas-caption {
+    font-size: 10px;
+  }
+  .playback {
+    gap: 12px;
+  }
+  .validation {
+    padding: 16px;
+  }
+  .brand {
+    font-size: 17px;
+  }
+}

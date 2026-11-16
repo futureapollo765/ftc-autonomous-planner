@@ -1,0 +1,189 @@
+.robot-inspector {
+  --accent: #5ee5b9;
+  --border: #2d3945;
+  --muted: #99aabb;
+  --text: #e3eaf1;
+
+  min-width: 0;
+  padding: 19px 20px;
+  container-type: inline-size;
+}
+
+.robot-inspector-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .4rem 1rem;
+  margin-bottom: .9rem;
+}
+
+.robot-inspector-header h2,
+.robot-inspector h3 {
+  margin: 0;
+}
+
+.robot-inspector-header > span,
+.robot-note,
+.robot-metrics span {
+  font-size: .78rem;
+}
+
+.robot-stage {
+  border: 1px solid var(--border, #34454e);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.robot-diagram {
+  display: block;
+  width: 100%;
+  height: 215px;
+  background-color: rgba(127, 147, 150, .055);
+  background-image: radial-gradient(circle at 1px 1px, rgba(127, 147, 150, .26) 1px, transparent 0);
+  background-size: 15px 15px;
+}
+
+.robot-motion,
+.robot-wheel-select,
+.robot-calibration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
+.robot-motion {
+  padding: .65rem;
+  border-block: 1px solid var(--border, #34454e);
+}
+
+.robot-inspector button[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+  background: #223e3c;
+}
+
+.robot-motion button {
+  flex: 1 1 auto;
+  padding-inline: .45rem;
+  font-size: .74rem;
+}
+
+.robot-signs {
+  table-layout: fixed;
+  width: 100%;
+  padding: .5rem;
+  border-spacing: 0;
+  color: var(--muted, #9da9b2);
+  font-size: .74rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.robot-signs :is(th, td) {
+  padding: .16rem .2rem;
+  font-weight: 500;
+}
+
+.robot-signs :is(thead th:first-child, tbody th) {
+  width: 42%;
+  text-align: left;
+}
+
+.robot-signs td {
+  color: var(--text, #eef3ee);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  font-size: .9rem;
+}
+
+.robot-inspector details {
+  padding: .85rem 0;
+  border-bottom: 1px solid var(--border, #34454e);
+}
+
+.robot-inspector details:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.robot-inspector summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: .86rem;
+}
+
+.robot-inspector details[open] > summary {
+  margin-bottom: .8rem;
+}
+
+.robot-inspector h3 {
+  margin: 1rem 0 .5rem;
+  font-size: .79rem;
+}
+
+.robot-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .6rem;
+}
+
+.robot-fields :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+
+.robot-wide {
+  grid-column: 1 / -1;
+}
+
+.robot-status {
+  margin-left: .2rem;
+  color: var(--muted, #9da9b2);
+  font-weight: 500;
+  font-size: .76rem;
+}
+
+.robot-wheel-select {
+  margin-bottom: .7rem;
+}
+
+.robot-wheel-select button {
+  flex: 1 1 auto;
+}
+
+.robot-calibration-actions,
+.robot-center {
+  margin-top: .75rem;
+}
+
+.robot-note {
+  margin: .65rem 0 0;
+  line-height: 1.4;
+}
+
+.robot-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem 1rem;
+  margin: .65rem 0;
+}
+
+.robot-metrics > div {
+  display: grid;
+  gap: .12rem;
+}
+
+.robot-metrics span {
+  color: var(--muted, #9da9b2);
+}
+
+.robot-metrics strong {
+  font-size: .84rem;
+  font-variant-numeric: tabular-nums;
+}
+
+@container (max-width: 240px) {
+  .robot-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
