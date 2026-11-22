@@ -8,8 +8,20 @@ build/
 local.properties
 test-results/
 playwright-report/
+blob-report/
+playwright/.cache/
+coverage/
+*.tsbuildinfo
 .DS_Store
+Thumbs.db
 *.log
+
+# Editor and assistant local settings
+.vscode/
+.idea/
+*.swp
+.claude/settings.local.json
+.claude/worktrees/
 
 # Local credentials and robot project data
 .env

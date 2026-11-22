@@ -1,6 +1,6 @@
 # Custom devices and mechanism actions
 
-Use **Robot inspector → Custom devices** to configure mechanisms and
+Use **Robot inspector → Hardware → Mechanisms** to configure mechanisms and
 **Place device action** above the field to operate them while driving. Supported devices do
 not require edits to Java source: configuration and route commands are saved in
 the project and included in either Pedro or Road Runner exports. The devices
@@ -24,9 +24,11 @@ synchronization guarantee.
 
 ## Configure visually
 
-1. Choose a **Device preset**, then **Add device**. New devices are disabled and
-   have no hardware-map name. The editor does not guess a port or enable an
-   output from a preset.
+1. Choose a preset button (**+ Intake**, **+ Flywheel**, **+ Servo**, **+ CR servo**
+   or **+ Motor**). New devices are disabled and have no hardware-map name. The
+   editor does not guess a port or enable an output from a preset. While a
+   device is disabled, its panel lists the settings still needed before it can
+   be enabled. Each device row also has an enable switch.
 2. Set the label, exact **Device hardware-map name**, and direction. Configure
    the same name in the Robot Controller. The device's stable identifier keeps
    route references intact when its label changes.

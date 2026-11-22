@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useContext, useEffect, useRef, useState, type PointerEvent } from 'react'
 import {
   acknowledgeCalibration, CALIBRATION_KEYS, calibrationStatus, HUB_FACINGS, WHEEL_ROLES,
 } from '../../../packages/project/index.ts'
@@ -11,15 +11,24 @@ import type { IdealMotion } from '../../../packages/geometry/index.ts'
 import './robot-inspector.css'
 import { PedroSettings } from './PedroSettings.tsx'
 import { DeviceInspector } from './DeviceInspector.tsx'
+import { HardwareMap } from './HardwareMap.tsx'
+import { NumberInput, SelectInput, TextInput } from './fields.tsx'
+import {
+  CountBadge, describeIssue, IssueCallout, IssueContext, WHEEL_NAMES,
+  type IssueTarget, type RobotSection,
+} from './issues.tsx'
+
+export type RobotFocus = IssueTarget & { nonce: number }
 
 interface RobotInspectorProps {
   project: Project
   onChange: (mutate: (draft: Project) => void) => void
+  section: RobotSection
+  onSectionChange: (section: RobotSection) => void
+  focus?: RobotFocus
+  onNotify: (message: string, kind?: 'success' | 'error' | 'info') => void
 }
 
-const wheelNames: Record<WheelRole, string> = {
-  frontLeft: 'Front left', frontRight: 'Front right', backLeft: 'Back left', backRight: 'Back right',
-}
 const wheelLabels: Record<WheelRole, string> = {
   frontLeft: 'FL', frontRight: 'FR', backLeft: 'BL', backRight: 'BR',
 }
@@ -27,39 +36,18 @@ const motions = [
   ['forward', 'Forward'], ['strafe-left', 'Strafe left'], ['turn-counterclockwise', 'Turn counterclockwise'],
 ] as const
 
+const SECTIONS: { id: RobotSection; label: string; hint: string }[] = [
+  { id: 'hardware', label: 'Hardware', hint: 'Hardware-map names and mechanisms' },
+  { id: 'drivetrain', label: 'Drivetrain', hint: 'Chassis, wheels and drive motors' },
+  { id: 'localization', label: 'Localization', hint: 'IMU mounting and odometry wheels' },
+  { id: 'tuning', label: 'Tuning', hint: 'Motion limits and calibration' },
+]
+const AREA_SECTION: Record<string, RobotSection> = {
+  Hardware: 'hardware', Mechanisms: 'hardware', Drivetrain: 'drivetrain', Localization: 'localization', Tuning: 'tuning',
+}
+
 const displayNumber = (value: number) => Number(value.toPrecision(10)).toString()
 const sign = (value: number) => value > 0 ? '+' : '−'
-
-interface NumberEditorProps {
-  label: string
-  value: number | null
-  onValueChange: (value: number) => void
-  onClear?: () => void
-}
-
-function NumberEditor({ label, value, onValueChange, onClear }: NumberEditorProps) {
-  const [draft, setDraft] = useState<{text:string; value:number|null} | null>(null)
-  const currentDraft = draft && (draft.value === value || (draft.value !== null && value !== null && Math.abs(draft.value - value) < 1e-12 * Math.max(1, Math.abs(value))))
-  return <label className="field">
-    <span>{label}</span>
-    <input
-      type="number"
-      inputMode="decimal"
-      step="any"
-      value={currentDraft ? draft.text : (value === null ? '' : displayNumber(value))}
-      placeholder={onClear ? 'Unknown' : undefined}
-      onFocus={() => setDraft({text:value === null ? '' : displayNumber(value), value})}
-      onBlur={() => setDraft(null)}
-      onChange={event => {
-        const { value: nextText, valueAsNumber, validity } = event.currentTarget
-        const cleared = !nextText && !validity.badInput && onClear
-        setDraft({text:nextText, value:Number.isFinite(valueAsNumber) ? valueAsNumber : cleared ? null : value})
-        if (Number.isFinite(valueAsNumber)) onValueChange(valueAsNumber)
-        else if (!nextText && !validity.badInput) onClear?.()
-      }}
-    />
-  </label>
-}
 
 function robotViewport(canvas: HTMLCanvasElement, project: Project) {
   const { width, height } = canvas.getBoundingClientRect()
@@ -78,8 +66,9 @@ function robotViewport(canvas: HTMLCanvasElement, project: Project) {
 }
 
 type DeviceDrag = Point & { id: string; grab: Point }
+interface Highlight { section: RobotSection; wheel: WheelRole; pod: number; device?: string }
 
-function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMotion, selectedPod: number, selectedDevice?: string, drag?: DeviceDrag) {
+function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMotion, highlight: Highlight, drag?: DeviceDrag) {
   const { width, height, scale, screen } = robotViewport(canvas, project)
   if (width === 0 || height === 0) return
   const density = window.devicePixelRatio || 1
@@ -103,6 +92,10 @@ function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMot
   const ink = color('--text', '#eef3ee')
   const accent = color('--accent', '#afef91')
   const border = color('--border', '#50636d')
+  const focus = color('--focus', '#ffc97a')
+  const pod = color('--pod', '#b9a6ff')
+  const wheelFill = color('--surface-sunken', '#121a21')
+  const activeSection = highlight.section
 
   const topLeft = screen({ x: geometry.length / 2, y: geometry.width / 2 })
   context.fillStyle = 'rgba(140, 163, 170, 0.11)'
@@ -116,7 +109,7 @@ function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMot
   const nose = screen({ x: geometry.length / 2, y: 0 })
   stroke({ x: nose.x - 13, y: nose.y }, { x: nose.x + 13, y: nose.y })
   context.fillStyle = accent
-  context.font = '600 11px IBM Plex Mono, monospace'
+  context.font = '600 11px IBM Plex Mono, ui-monospace, monospace'
   context.textAlign = 'center'
   context.fillText('FRONT +X', nose.x, Math.max(15, nose.y - 13))
 
@@ -141,9 +134,11 @@ function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMot
     const wheelCenter = screen(wheel)
     const halfLength = Math.max(3, wheel.diameter * scale / 2)
     const halfWidth = Math.min(10, Math.max(5, scale * 0.72))
-    context.fillStyle = 'rgba(18, 26, 33, .96)'
+    const selected = activeSection === 'drivetrain' && role === highlight.wheel
+    context.fillStyle = wheelFill
     context.fillRect(wheelCenter.x - halfWidth, wheelCenter.y - halfLength, halfWidth * 2, halfLength * 2)
-    context.strokeStyle = ink
+    context.strokeStyle = selected ? focus : ink
+    context.lineWidth = selected ? 2.5 : 1.5
     context.strokeRect(wheelCenter.x - halfWidth, wheelCenter.y - halfLength, halfWidth * 2, halfLength * 2)
     context.strokeStyle = muted
     context.lineWidth = 1
@@ -157,23 +152,27 @@ function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMot
 
     const left = role === 'frontLeft' || role === 'backLeft'
     const x = wheelCenter.x + (left ? -1 : 1) * (halfWidth + 13)
-    const tipY = wheelCenter.y - signs[role].wheel * 12
-    const baseY = wheelCenter.y + signs[role].wheel * 12
-    const wingY = tipY + signs[role].wheel * 5
-    context.strokeStyle = accent
-    context.lineWidth = 1.5
-    stroke({ x, y: baseY }, { x, y: tipY })
-    stroke({ x, y: tipY }, { x: x - 4, y: wingY })
-    stroke({ x, y: tipY }, { x: x + 4, y: wingY })
-    context.fillStyle = ink
+    if (activeSection === 'drivetrain') {
+      const tipY = wheelCenter.y - signs[role].wheel * 12
+      const baseY = wheelCenter.y + signs[role].wheel * 12
+      const wingY = tipY + signs[role].wheel * 5
+      context.strokeStyle = accent
+      context.lineWidth = 1.5
+      stroke({ x, y: baseY }, { x, y: tipY })
+      stroke({ x, y: tipY }, { x: x - 4, y: wingY })
+      stroke({ x, y: tipY }, { x: x + 4, y: wingY })
+    }
+    context.fillStyle = selected ? focus : ink
     context.textAlign = left ? 'right' : 'left'
     context.fillText(wheelLabels[role], x + (left ? -7 : 7), wheelCenter.y + 4)
   }
 
-  localization.pods.forEach((pod, index) => {
-    const center = screen(pod)
-    const active = index === selectedPod
-    const podColor = active ? '#ffc97a' : '#b9a6ff'
+  const podsActive = localization.type !== 'drive-encoders'
+  localization.pods.forEach((item, index) => {
+    const center = screen(item)
+    const active = activeSection === 'localization' && index === highlight.pod
+    const podColor = active ? focus : podsActive || activeSection === 'localization' ? pod : muted
+    context.globalAlpha = podsActive || activeSection === 'localization' ? 1 : 0.55
     context.strokeStyle = podColor
     context.lineWidth = 1
     context.setLineDash([2, 4])
@@ -181,9 +180,9 @@ function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMot
     context.setLineDash([])
     context.save()
     context.translate(center.x, center.y)
-    context.rotate(-pod.rollingDirection)
-    const radius = Math.max(4, Math.abs(pod.diameter) * scale / 2)
-    context.fillStyle = '#17212c'
+    context.rotate(-item.rollingDirection)
+    const radius = Math.max(4, Math.abs(item.diameter) * scale / 2)
+    context.fillStyle = wheelFill
     context.fillRect(-4, -radius, 8, radius * 2)
     context.lineWidth = active ? 2 : 1
     context.strokeRect(-4, -radius, 8, radius * 2)
@@ -194,13 +193,14 @@ function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMot
     context.fillStyle = podColor
     context.textAlign = 'left'
     context.fillText(`O${index + 1}`, center.x + 9, center.y + 4)
+    context.globalAlpha = 1
   })
   ;(project.robot.devices ?? []).forEach((device, index) => {
     const mount = drag?.id === device.id ? { ...device.mount, x: drag.x, y: drag.y } : device.mount
     const center = screen(mount)
-    const active = device.id === selectedDevice
-    const deviceColor = active ? '#ffc97a' : device.enabled ? accent : muted
-    context.fillStyle = '#17212c'
+    const active = activeSection === 'hardware' && device.id === highlight.device
+    const deviceColor = active ? focus : device.enabled ? accent : muted
+    context.fillStyle = wheelFill
     context.strokeStyle = deviceColor
     context.lineWidth = active ? 2 : 1
     context.setLineDash(device.enabled ? [] : [3, 2])
@@ -217,53 +217,84 @@ function drawRobot(canvas: HTMLCanvasElement, project: Project, motion: IdealMot
     stroke(tip, { x: tip.x - orientation.x * 5 + orientation.y * 3, y: tip.y - orientation.y * 5 - orientation.x * 3 })
     context.fillStyle = deviceColor
     context.textAlign = 'left'
-    context.font = '600 11px ui-monospace, monospace'
     context.fillText(`D${index + 1}`, center.x + 10, center.y + 4)
   })
 }
 
-function RobotDiagram({ project, motion, selectedPod, selectedDevice, onSelectDevice, onMoveDevice, placing, onPlaced }: {
-  project: Project; motion: IdealMotion; selectedPod: number; selectedDevice?: string
+type DiagramHit = { kind: 'device'; id: string } | { kind: 'wheel'; role: WheelRole } | { kind: 'pod'; index: number }
+
+function RobotDiagram({ project, motion, highlight, onSelectDevice, onMoveDevice, onSelectWheel, onSelectPod, placing, onPlaced }: {
+  project: Project; motion: IdealMotion; highlight: Highlight
   onSelectDevice: (id: string) => void; onMoveDevice: (id: string, point: Point) => void
+  onSelectWheel: (role: WheelRole) => void; onSelectPod: (index: number) => void
   placing: boolean; onPlaced: () => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [drag, setDrag] = useState<DeviceDrag>()
+  const [hover, setHover] = useState(false)
   const pointer = (event: PointerEvent<HTMLCanvasElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect()
     const { width, height, scale } = robotViewport(event.currentTarget, project)
     return { x: (height / 2 - event.clientY + bounds.top) / scale, y: (width / 2 - event.clientX + bounds.left) / scale }
   }
+  const hitTest = (point: Point, scale: number): DiagramHit | undefined => {
+    const devices = [...(project.robot.devices ?? [])].sort((a, b) => Number(b.id === highlight.device) - Number(a.id === highlight.device))
+    const device = devices.find(item => Math.hypot(point.x - item.mount.x, point.y - item.mount.y) * scale < 14)
+    if (device) return { kind: 'device', id: device.id }
+    const podIndex = project.robot.localization.pods.findIndex(pod =>
+      Math.hypot(point.x - pod.x, point.y - pod.y) * scale < Math.max(10, Math.abs(pod.diameter) * scale / 2 + 4))
+    if (podIndex >= 0) return { kind: 'pod', index: podIndex }
+    const role = WHEEL_ROLES.find(item => {
+      const wheel = project.robot.geometry.wheels[item]
+      return Math.abs(point.x - wheel.x) * scale < Math.max(8, wheel.diameter * scale / 2 + 3)
+        && Math.abs(point.y - wheel.y) * scale < 14
+    })
+    return role ? { kind: 'wheel', role } : undefined
+  }
   useEffect(() => {
     const element = canvas.current
     if (!element) return
-    const render = () => drawRobot(element, project, motion, selectedPod, selectedDevice, drag)
+    const render = () => drawRobot(element, project, motion, highlight, drag)
     const observer = new ResizeObserver(render)
     observer.observe(element)
     render()
     return () => observer.disconnect()
-  }, [project, motion, selectedPod, selectedDevice, drag])
-  return <canvas ref={canvas} className={`robot-diagram${placing ? ' device-placing' : ''}`} role="img"
-    tabIndex={(project.robot.devices?.length ?? 0) > 0 ? 0 : undefined}
+  }, [project, motion, highlight.section, highlight.wheel, highlight.pod, highlight.device, drag])
+  const hasDevices = (project.robot.devices?.length ?? 0) > 0
+  return <canvas ref={canvas} className={`robot-diagram${placing ? ' device-placing' : ''}${hover && !placing ? ' hovering' : ''}`} role="img"
+    tabIndex={hasDevices ? 0 : undefined}
     aria-label="Top-down chassis with the designated front, pose origin, wheel positions, roller slopes, ideal wheel directions, odometry wheels and custom device placements"
-    aria-describedby={project.robot.devices?.length ? 'device-diagram-help' : undefined}
+    aria-describedby="device-diagram-help"
     onPointerDown={event => {
       if (event.button !== 0) return
       const point = pointer(event)
       const { scale } = robotViewport(event.currentTarget, project)
-      const devices = [...(project.robot.devices ?? [])].sort((a, b) => Number(b.id === selectedDevice) - Number(a.id === selectedDevice))
-      const hit = placing ? devices.find(device => device.id === selectedDevice) : devices.find(device => Math.hypot(point.x - device.mount.x, point.y - device.mount.y) * scale < 14)
+      if (placing) {
+        if (!highlight.device) return
+        event.preventDefault()
+        event.currentTarget.focus()
+        event.currentTarget.setPointerCapture(event.pointerId)
+        setDrag({ id: highlight.device, grab: { x: 0, y: 0 }, ...point })
+        return
+      }
+      const hit = hitTest(point, scale)
       if (!hit) return
+      if (hit.kind === 'wheel') { onSelectWheel(hit.role); return }
+      if (hit.kind === 'pod') { onSelectPod(hit.index); return }
+      const device = project.robot.devices!.find(item => item.id === hit.id)!
       event.preventDefault()
       event.currentTarget.focus()
       event.currentTarget.setPointerCapture(event.pointerId)
-      onSelectDevice(hit.id)
-      const grab = placing ? { x: 0, y: 0 } : { x: hit.mount.x - point.x, y: hit.mount.y - point.y }
-      setDrag({ id: hit.id, grab, ...(placing ? point : hit.mount) })
+      onSelectDevice(device.id)
+      setDrag({ id: device.id, grab: { x: device.mount.x - point.x, y: device.mount.y - point.y }, ...device.mount })
     }}
     onPointerMove={event => {
-      if (drag) { const point = pointer(event); setDrag({ ...drag, x: point.x + drag.grab.x, y: point.y + drag.grab.y }) }
+      const point = pointer(event)
+      if (drag) { setDrag({ ...drag, x: point.x + drag.grab.x, y: point.y + drag.grab.y }); return }
+      const next = !!hitTest(point, robotViewport(event.currentTarget, project).scale)
+      if (next !== hover) setHover(next)
     }}
+    onPointerLeave={() => setHover(false)}
     onPointerUp={event => {
       if (!drag) return
       const point = pointer(event)
@@ -274,7 +305,7 @@ function RobotDiagram({ project, motion, selectedPod, selectedDevice, onSelectDe
     }}
     onPointerCancel={() => { setDrag(undefined); onPlaced() }}
     onKeyDown={event => {
-      const device = project.robot.devices?.find(device => device.id === selectedDevice)
+      const device = project.robot.devices?.find(device => device.id === highlight.device)
       const directions: Record<string, Point> = { ArrowUp: { x: 1, y: 0 }, ArrowDown: { x: -1, y: 0 }, ArrowLeft: { x: 0, y: 1 }, ArrowRight: { x: 0, y: -1 } }
       if (device && directions[event.key]) {
         event.preventDefault()
@@ -300,12 +331,13 @@ const calibrationLabels: Record<typeof CALIBRATION_KEYS[number], string> = {
   headingVelGain: 'Heading velocity gain',
 }
 
-export function RobotInspector({ project, onChange }: RobotInspectorProps) {
+export function RobotInspector({ project, onChange, section, onSectionChange, focus, onNotify }: RobotInspectorProps) {
   const [motion, setMotion] = useState<IdealMotion>('forward')
   const [wheelRole, setWheelRole] = useState<WheelRole>('frontLeft')
   const [selectedPod, setSelectedPod] = useState(0)
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>()
   const [placingDevice, setPlacingDevice] = useState(false)
+  const allIssues = useContext(IssueContext)
   const selectedDevice = project.robot.devices?.find(device => device.id === selectedDeviceId) ?? project.robot.devices?.[0]
   const { robot, ui, calibration, limits } = project
   const { geometry, imu, drive, localization } = robot
@@ -320,14 +352,28 @@ export function RobotInspector({ project, onChange }: RobotInspectorProps) {
   const podIndex = Math.min(selectedPod, Math.max(0, localization.pods.length - 1))
   const pod = localization.pods[podIndex]
   const podScale = pod ? trackingWheelInPerTick(pod) : null
+  const wheelPath = `robot.geometry.wheels.${wheelRole}`
+  const motorPath = `robot.drive.motors.${wheelRole}`
+  const podPath = `robot.localization.pods.${podIndex}`
+
+  // Issue navigation selects the matching wheel, odometry wheel or mechanism.
+  useEffect(() => {
+    if (!focus) return
+    if (focus.wheel) setWheelRole(focus.wheel)
+    if (focus.pod !== undefined) setSelectedPod(focus.pod)
+    if (focus.deviceId) setSelectedDeviceId(focus.deviceId)
+  }, [focus?.nonce])
+
+  const sectionIssues = (id: RobotSection) => allIssues.filter(issue => AREA_SECTION[describeIssue(issue, project).area] === id)
+  const issuesUnder = (prefix: string) => allIssues.filter(issue => issue.path === prefix || issue.path.startsWith(prefix + '.'))
 
   const toDistance = (value: number) => displayDistance(value, ui.distanceUnit)
   const fromDistance = (value: number) => storedDistance(value, ui.distanceUnit)
   const toAngle = (value: number) => displayAngle(value, ui.angleUnit)
   const fromAngle = (value: number) => storedAngle(value, ui.angleUnit)
-  const distanceField = (label: string, value: number, setter: (value: number) => void) =>
-    <NumberEditor label={`${label} (${ui.distanceUnit})`} value={toDistance(value)}
-      onValueChange={value => setter(fromDistance(value))} />
+  const distanceField = (label: string, value: number, setter: (value: number) => void, path?: string, hint?: string) =>
+    <NumberInput label={`${label} (${ui.distanceUnit})`} value={toDistance(value)} path={path} hint={hint}
+      onChange={value => setter(fromDistance(value))} />
 
   const setPoseOrigin = (draft: Project, point: Point) => {
     draft.robot.geometry.poseOrigin = point
@@ -378,261 +424,278 @@ export function RobotInspector({ project, onChange }: RobotInspectorProps) {
     setSelectedPod(index)
   }
 
-  return <section className="panel robot-inspector" aria-labelledby="robot-inspector-title">
-    <div className="robot-inspector-header">
-      <h2 id="robot-inspector-title">Robot configuration</h2>
-      <span className="muted">4-wheel mecanum</span>
-    </div>
-    <div className="robot-stage">
-      <RobotDiagram project={project} motion={motion} selectedPod={podIndex} selectedDevice={selectedDevice?.id}
-        placing={placingDevice} onPlaced={() => setPlacingDevice(false)} onSelectDevice={setSelectedDeviceId}
+  const goTo = (next: RobotSection) => { onSectionChange(next); setPlacingDevice(false) }
+  const localizationLabel = localization.type === 'drive-encoders' ? 'drive encoders + IMU' : `${localization.pods.length} tracking wheels + IMU`
+
+  const stage = <div className="robot-stage">
+      <RobotDiagram project={project} motion={motion}
+        highlight={{ section, wheel: wheelRole, pod: podIndex, device: selectedDevice?.id }}
+        placing={placingDevice} onPlaced={() => setPlacingDevice(false)}
+        onSelectDevice={id => { setSelectedDeviceId(id); if (section !== 'hardware') onSectionChange('hardware') }}
+        onSelectWheel={role => { setWheelRole(role); onSectionChange('drivetrain') }}
+        onSelectPod={index => { setSelectedPod(index); onSectionChange('localization') }}
         onMoveDevice={(id, point) => onChange(draft => {
           const device = draft.robot.devices?.find(device => device.id === id)
           if (device) device.mount = { ...device.mount, x: Math.round(point.x * 100) / 100, y: Math.round(point.y * 100) / 100 }
         })} />
-      {!!project.robot.devices?.length && <p className="device-diagram-help" id="device-diagram-help">Drag a D marker to place a device. With the diagram focused, arrow keys move the selected device ¼ inch; Shift moves 1 inch.</p>}
-      <div className="robot-motion" role="group" aria-label="Ideal motion">
-        {motions.map(([id, label]) =>
-          <button className="button" type="button" key={id} aria-pressed={id === motion} onClick={() => setMotion(id)}>{label}</button>)}
-      </div>
-      <table className="robot-signs" aria-label="Ideal wheel and encoder signs">
-        <thead><tr><th scope="col">Ideal signs</th>{WHEEL_ROLES.map(role => <th scope="col" key={role}>{wheelLabels[role]}</th>)}</tr></thead>
-        <tbody>
-          {([
-            ['Wheel travel', 'wheel'], ['Motor output', 'motor'], ['SDK encoder', 'sdkEncoder'],
-            [localization.type === 'drive-encoders' ? 'Localizer encoder' : 'Corrected drive encoder', 'encoder'],
-          ] as const).map(([label, key]) => <tr key={key}><th scope="row">{label}</th>
-            {WHEEL_ROLES.map(role => <td key={role}>{sign(idealSigns[role][key])}</td>)}</tr>)}
-        </tbody>
-      </table>
+      <p className="device-diagram-help" id="device-diagram-help">
+        {placingDevice ? 'Click the chassis to place the selected mechanism. Esc cancels.'
+          : section === 'drivetrain' ? 'Click a wheel to edit it. Arrows show ideal wheel travel for the selected motion.'
+          : section === 'localization' ? 'Click an odometry wheel (O) to edit it. Arrowheads show positive rolling travel.'
+          : project.robot.devices?.length ? 'Drag a D marker to place a mechanism. With the diagram focused, arrow keys move it ¼ inch; Shift moves 1 inch.'
+          : 'Click a wheel or odometry wheel to edit it. Added mechanisms appear as D markers.'}
+      </p>
+      {section === 'drivetrain' && <>
+        <div className="robot-motion" role="group" aria-label="Ideal motion">
+          {motions.map(([id, label]) =>
+            <button className="button" type="button" key={id} aria-pressed={id === motion} onClick={() => setMotion(id)}>{label}</button>)}
+        </div>
+        <table className="robot-signs" aria-label="Ideal wheel and encoder signs">
+          <thead><tr><th scope="col">Ideal signs</th>{WHEEL_ROLES.map(role => <th scope="col" key={role}>{wheelLabels[role]}</th>)}</tr></thead>
+          <tbody>
+            {([
+              ['Wheel travel', 'wheel'], ['Motor output', 'motor'], ['SDK encoder', 'sdkEncoder'],
+              [localization.type === 'drive-encoders' ? 'Localizer encoder' : 'Corrected drive encoder', 'encoder'],
+            ] as const).map(([label, key]) => <tr key={key}><th scope="row">{label}</th>
+              {WHEEL_ROLES.map(role => <td key={role}>{sign(idealSigns[role][key])}</td>)}</tr>)}
+          </tbody>
+        </table>
+      </>}
     </div>
 
-    <DeviceInspector project={project} selectedId={selectedDevice?.id} onSelect={id => { setSelectedDeviceId(id); setPlacingDevice(false) }}
-      onChange={onChange} placing={placingDevice} onPlace={() => {
-        setPlacingDevice(value => !value)
-        document.querySelector<HTMLCanvasElement>('.robot-diagram')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-      }} />
+  return <section className="panel robot-inspector" aria-labelledby="robot-inspector-title">
+    <div className="robot-inspector-header">
+      <h2 id="robot-inspector-title">Robot configuration</h2>
+      <span className="muted">4-wheel mecanum · {localizationLabel}</span>
+    </div>
+    <div className="subtabs" role="tablist" aria-label="Robot configuration sections">
+      {SECTIONS.map(item => <button key={item.id} type="button" role="tab" aria-selected={section === item.id}
+        className={section === item.id ? 'active' : ''} title={item.hint} onClick={() => goTo(item.id)}>
+        <span>{item.label}</span><CountBadge issues={sectionIssues(item.id)} label={item.label} />
+      </button>)}
+    </div>
 
-    <details open>
-      <summary>Chassis and wheels</summary>
-      <div className="robot-fields">
-        {distanceField('Body length', geometry.length, value => onChange(draft => { draft.robot.geometry.length = value }))}
-        {distanceField('Body width', geometry.width, value => onChange(draft => { draft.robot.geometry.width = value }))}
-        {distanceField('Pose origin x', geometry.poseOrigin.x,
-          value => onChange(draft => setPoseOrigin(draft, { ...draft.robot.geometry.poseOrigin, x: value })))}
-        {distanceField('Pose origin y', geometry.poseOrigin.y,
-          value => onChange(draft => setPoseOrigin(draft, { ...draft.robot.geometry.poseOrigin, y: value })))}
-        {distanceField('Wheelbase', dimensions.wheelbase, value => setDriveSpan('x', value))}
-        {distanceField('Physical track width', dimensions.trackWidth, value => setDriveSpan('y', value))}
-      </div>
-      <button className="button robot-center" type="button" onClick={() => onChange(draft => setPoseOrigin(draft, dimensions.center))}>
-        Center pose on drive
-      </button>
-    </details>
+    {(section === 'drivetrain' || section === 'localization') && stage}
 
-    <details open>
-      <summary>Wheel and motor</summary>
-      <div className="robot-wheel-select" role="group" aria-label="Wheel to configure">
-        {WHEEL_ROLES.map(role => <button className="button" key={role} type="button" aria-label={wheelNames[role]}
-          aria-pressed={role === wheelRole} onClick={() => setWheelRole(role)}>{wheelLabels[role]}</button>)}
-      </div>
-      <div className="robot-fields" key={wheelRole}>
-        {distanceField('Wheel x', wheel.x, value => onChange(draft => { draft.robot.geometry.wheels[wheelRole].x = value }))}
-        {distanceField('Wheel y', wheel.y, value => onChange(draft => { draft.robot.geometry.wheels[wheelRole].y = value }))}
-        {distanceField('Wheel diameter', wheel.diameter,
-          value => onChange(draft => { draft.robot.geometry.wheels[wheelRole].diameter = value }))}
-        <label className="field"><span>Top roller axle slope</span>
-          <select value={wheel.roller} onChange={event => {
-            const value = event.currentTarget.value as typeof wheel.roller
-            onChange(draft => { draft.robot.geometry.wheels[wheelRole].roller = value })
-          }}>
+    {section === 'hardware' && <>
+      <HardwareMap project={project} onChange={onChange} onNotify={onNotify}
+        onOpenWheel={role => { setWheelRole(role); goTo('drivetrain') }}
+        onOpenImu={() => goTo('localization')}
+        onOpenPod={index => { setSelectedPod(index); goTo('localization') }}
+        onOpenDevice={id => {
+          setSelectedDeviceId(id)
+          requestAnimationFrame(() => document.querySelector('.device-settings')?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+        }} />
+      {stage}
+      <DeviceInspector project={project} selectedId={selectedDevice?.id} onSelect={id => { setSelectedDeviceId(id); setPlacingDevice(false) }}
+        onChange={onChange} placing={placingDevice} onPlace={() => {
+          setPlacingDevice(value => !value)
+          document.querySelector<HTMLCanvasElement>('.robot-diagram')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        }} />
+    </>}
+
+    {section === 'drivetrain' && <>
+      <details open className="card" data-path="robot.geometry">
+        <summary>Chassis and wheels <CountBadge issues={issuesUnder('robot.geometry').filter(issue => !issue.path.startsWith('robot.geometry.wheels.'))} /></summary>
+        <IssueCallout paths={['robot.geometry.wheels', 'robot.geometry.poseOrigin']} />
+        <div className="robot-fields">
+          {distanceField('Body length', geometry.length, value => onChange(draft => { draft.robot.geometry.length = value }), 'robot.geometry.length')}
+          {distanceField('Body width', geometry.width, value => onChange(draft => { draft.robot.geometry.width = value }), 'robot.geometry.width')}
+          {distanceField('Pose origin x', geometry.poseOrigin.x,
+            value => onChange(draft => setPoseOrigin(draft, { ...draft.robot.geometry.poseOrigin, x: value })))}
+          {distanceField('Pose origin y', geometry.poseOrigin.y,
+            value => onChange(draft => setPoseOrigin(draft, { ...draft.robot.geometry.poseOrigin, y: value })))}
+          {distanceField('Wheelbase', dimensions.wheelbase, value => setDriveSpan('x', value), undefined, 'Front-to-back wheel spacing')}
+          {distanceField('Physical track width', dimensions.trackWidth, value => setDriveSpan('y', value), undefined, 'Left-to-right wheel spacing')}
+        </div>
+        <button className="button robot-center" type="button" onClick={() => onChange(draft => setPoseOrigin(draft, dimensions.center))}>
+          Center pose on drive
+        </button>
+      </details>
+
+      <details open className="card">
+        <summary>Wheel and motor</summary>
+        <div className="robot-wheel-select" role="group" aria-label="Wheel to configure">
+          {WHEEL_ROLES.map(role => <button className="button" key={role} type="button" aria-label={WHEEL_NAMES[role]}
+            aria-pressed={role === wheelRole} onClick={() => setWheelRole(role)}>
+            {wheelLabels[role]}<CountBadge issues={[...issuesUnder(`robot.geometry.wheels.${role}`), ...issuesUnder(`robot.drive.motors.${role}`)]} />
+          </button>)}
+        </div>
+        <IssueCallout paths={['robot.drive.motors']} />
+        <h3>{WHEEL_NAMES[wheelRole]} wheel</h3>
+        <div className="robot-fields" key={wheelRole}>
+          {distanceField('Wheel x', wheel.x, value => onChange(draft => { draft.robot.geometry.wheels[wheelRole].x = value }))}
+          {distanceField('Wheel y', wheel.y, value => onChange(draft => { draft.robot.geometry.wheels[wheelRole].y = value }))}
+          {distanceField('Wheel diameter', wheel.diameter,
+            value => onChange(draft => { draft.robot.geometry.wheels[wheelRole].diameter = value }), `${wheelPath}.diameter`)}
+          <SelectInput label="Top roller axle slope" value={wheel.roller} path={`${wheelPath}.roller`} onChange={value =>
+            onChange(draft => { draft.robot.geometry.wheels[wheelRole].roller = value as typeof wheel.roller })}>
             <option value="positive">Positive (+dy/+dx)</option>
             <option value="negative">Negative (−dy/+dx)</option>
-          </select>
-        </label>
-        <label className="field"><span>Motor hardware-map name</span>
-          <input value={motor.name} onChange={event => {
-            const value = event.currentTarget.value
-            onChange(draft => { draft.robot.drive.motors[wheelRole].name = value })
-          }} />
-        </label>
-        <label className="field"><span>Motor direction</span>
-          <select value={motor.direction} onChange={event => {
-            const value = event.currentTarget.value === '1' ? 1 : -1
-            onChange(draft => { draft.robot.drive.motors[wheelRole].direction = value })
-          }}>
+          </SelectInput>
+        </div>
+        <h3>{WHEEL_NAMES[wheelRole]} motor</h3>
+        <div className="robot-fields" key={`motor-${wheelRole}`}>
+          <TextInput label="Motor hardware-map name" value={motor.name} path={`${motorPath}.name`} mono wide
+            onChange={value => onChange(draft => { draft.robot.drive.motors[wheelRole].name = value })} />
+          <SelectInput label="Motor direction" value={motor.direction} onChange={value =>
+            onChange(draft => { draft.robot.drive.motors[wheelRole].direction = value === '1' ? 1 : -1 })}>
             <option value={1}>Forward</option><option value={-1}>Reverse</option>
-          </select>
-        </label>
-        <label className="field"><span>Encoder source</span><input readOnly value="Drive motor" /></label>
-        <label className="field"><span>Encoder direction</span>
-          <select value={motor.encoder.direction} onChange={event => {
-            const value = event.currentTarget.value === '1' ? 1 : -1
-            onChange(draft => { draft.robot.drive.motors[wheelRole].encoder.direction = value })
-          }}>
+          </SelectInput>
+          <SelectInput label="Encoder direction" value={motor.encoder.direction} hint="Relative to SDK Forward counts" onChange={value =>
+            onChange(draft => { draft.robot.drive.motors[wheelRole].encoder.direction = value === '1' ? 1 : -1 })}>
             <option value={1}>Positive</option><option value={-1}>Negative</option>
-          </select>
-        </label>
-        <NumberEditor label="Decoded counts per motor rev" value={motor.encoder.countsPerMotorRev}
-          onValueChange={value => onChange(draft => { draft.robot.drive.motors[wheelRole].encoder.countsPerMotorRev = value })}
-          onClear={() => onChange(draft => { draft.robot.drive.motors[wheelRole].encoder.countsPerMotorRev = null })} />
-        <NumberEditor label="Motor revs per wheel rev" value={motor.encoder.motorRevolutionsPerWheelRevolution}
-          onValueChange={value => onChange(draft => { draft.robot.drive.motors[wheelRole].encoder.motorRevolutionsPerWheelRevolution = value })}
-          onClear={() => onChange(draft => { draft.robot.drive.motors[wheelRole].encoder.motorRevolutionsPerWheelRevolution = null })} />
-      </div>
-      <p className="muted robot-note">Counts use the encoder’s decoded ticks per motor shaft revolution. Encoder direction is relative to the SDK motor’s Forward counts.</p>
-      <div className="robot-metrics"><div><span>Decoded counts per wheel rev</span>
-        <strong>{wheelCounts !== null && Number.isFinite(wheelCounts) ? displayNumber(wheelCounts) : 'Unknown'}</strong>
-      </div></div>
-    </details>
+          </SelectInput>
+          <NumberInput label="Decoded counts per motor rev" value={motor.encoder.countsPerMotorRev} path={`${motorPath}.encoder.countsPerMotorRev`}
+            onChange={value => onChange(draft => { draft.robot.drive.motors[wheelRole].encoder.countsPerMotorRev = value })}
+            onClear={() => onChange(draft => { draft.robot.drive.motors[wheelRole].encoder.countsPerMotorRev = null })} />
+          <NumberInput label="Motor revs per wheel rev" value={motor.encoder.motorRevolutionsPerWheelRevolution}
+            path={`${motorPath}.encoder.motorRevolutionsPerWheelRevolution`} hint="Gear ratio, e.g. 19.2"
+            onChange={value => onChange(draft => { draft.robot.drive.motors[wheelRole].encoder.motorRevolutionsPerWheelRevolution = value })}
+            onClear={() => onChange(draft => { draft.robot.drive.motors[wheelRole].encoder.motorRevolutionsPerWheelRevolution = null })} />
+        </div>
+        <div className="robot-metrics" data-path={`${motorPath}.encoder`}><div><span>Decoded counts per wheel rev</span>
+          <strong>{wheelCounts !== null && Number.isFinite(wheelCounts) ? displayNumber(wheelCounts) : 'Unknown'}</strong>
+        </div><div><span>Encoder source</span><strong>Drive motor</strong></div></div>
+        <IssueCallout paths={[`${motorPath}.encoder`]} />
+        <p className="muted robot-note">Counts use the encoder’s decoded ticks per motor shaft revolution.</p>
+        <h3>Wiring notes</h3>
+        <div className="robot-fields" key={`wiring-${wheelRole}`}>
+          <TextInput label="Hub label" value={motor.hub ?? ''} placeholder="e.g. Control Hub"
+            onChange={value => onChange(draft => { draft.robot.drive.motors[wheelRole].hub = value || undefined })} />
+          <NumberInput label="Hub motor port" value={motor.port ?? null} path={`${motorPath}.port`}
+            onChange={value => onChange(draft => { draft.robot.drive.motors[wheelRole].port = value })}
+            onClear={() => onChange(draft => { delete draft.robot.drive.motors[wheelRole].port })} />
+        </div>
+        <p className="muted robot-note">Hub labels and ports are notes for wiring; the exported code binds devices by hardware-map name.</p>
+      </details>
+    </>}
 
-    <details open className="odometry-editor">
-      <summary>Odometry wheels</summary>
-      <label className="field"><span>Localization</span>
-        <select value={localization.type} onChange={event => {
-          const type = event.currentTarget.value as typeof localization.type
-          onChange(draft => { draft.robot.localization.type = type })
-        }}>
+    {section === 'localization' && <>
+      <details open className="card" data-path="robot.imu">
+        <summary>IMU mounting <CountBadge issues={issuesUnder('robot.imu').filter(issue => issue.path !== 'robot.imu.name')} /></summary>
+        <div className="robot-fields">
+          {([['logoFacing', 'Logo faces'], ['usbFacing', 'USB ports face']] as const).map(([key, label]) =>
+            <SelectInput key={key} label={label} value={imu[key]} path={`robot.imu.${key}`} onChange={value =>
+              onChange(draft => { draft.robot.imu[key] = value as typeof imu[typeof key] })}>
+              {HUB_FACINGS.map(facing => <option key={facing}>{facing}</option>)}
+            </SelectInput>)}
+        </div>
+        <p className="muted robot-note">Directions describe how the hub containing the IMU is mounted. The IMU name is set under Hardware.</p>
+      </details>
+
+      <details open className="card odometry-editor" data-path="robot.localization">
+        <summary>Odometry wheels <CountBadge issues={issuesUnder('robot.localization')} /></summary>
+        <SelectInput label="Localization" value={localization.type} onChange={value =>
+          onChange(draft => { draft.robot.localization.type = value as typeof localization.type })}
+          hint={localization.type === 'drive-encoders' ? 'Uses the four drive-motor encoders and the IMU.' : 'Uses the odometry wheels below and the IMU. Offsets are compensated automatically.'}>
           <option value="drive-encoders">Drive encoders and IMU</option>
           <option value="tracking-wheels">Tracking wheels and IMU</option>
           {localization.type === 'two-pod' && <option value="two-pod">Two wheels and IMU</option>}
-        </select>
-      </label>
-      <p className="muted robot-note">Place two or more tracking wheels with nonparallel rolling directions. IMU rotation and each wheel’s position are used to compensate for its offset automatically.</p>
-      <div className="robot-pod-toolbar">
-        <button type="button" className="button" onClick={addPod}>Add odometry wheel</button>
-        {pod && <button type="button" className="button" onClick={() => {
-          onChange(draft => { draft.robot.localization.pods.splice(podIndex, 1) })
-          setSelectedPod(Math.max(0, podIndex - 1))
-        }}>Remove wheel</button>}
-      </div>
-      {localization.pods.length > 0 && <div className="robot-pod-select" role="group" aria-label="Odometry wheel to configure">
-        {localization.pods.map((wheel, index) => <button key={index} type="button" className="button"
-          aria-label={`Odometry wheel ${index + 1}`} aria-pressed={index === podIndex}
-          onClick={() => setSelectedPod(index)} title={wheel.name}>O{index + 1}</button>)}
-      </div>}
-      {pod && <>
-        <div className="robot-fields" key={`pod-${podIndex}`}>
-          <label className="field robot-wide"><span>Odometry hardware-map name</span>
-            <input value={pod.name} onChange={event => {
-              const name = event.currentTarget.value
-              updatePod(wheel => { wheel.name = name })
-            }} />
-          </label>
-          {distanceField('Odometry offset x', pod.x - geometry.poseOrigin.x,
-            value => updatePod(wheel => { wheel.x = geometry.poseOrigin.x + value }))}
-          {distanceField('Odometry offset y', pod.y - geometry.poseOrigin.y,
-            value => updatePod(wheel => { wheel.y = geometry.poseOrigin.y + value }))}
-          <NumberEditor label={`Odometry rolling direction (${ui.angleUnit})`} value={toAngle(pod.rollingDirection)}
-            onValueChange={value => updatePod(wheel => { wheel.rollingDirection = fromAngle(value) })} />
-          {distanceField('Odometry diameter', pod.diameter,
-            value => updatePod(wheel => { wheel.diameter = value }))}
-          <NumberEditor label="Odometry counts per wheel rev" value={pod.countsPerRevolution}
-            onValueChange={value => updatePod(wheel => { wheel.countsPerRevolution = value })}
-            onClear={() => updatePod(wheel => { wheel.countsPerRevolution = null })} />
-          <label className="field"><span>Odometry encoder direction</span>
-            <select value={pod.direction} onChange={event => {
-              const direction = event.currentTarget.value === '1' ? 1 : -1
-              updatePod(wheel => { wheel.direction = direction })
-            }}><option value={1}>Positive</option><option value={-1}>Negative</option></select>
-          </label>
+        </SelectInput>
+        {localization.type === 'drive-encoders' && localization.pods.length > 0 &&
+          <p className="robot-note inline-note info">These wheels are saved but not used. Choose <b>Tracking wheels and IMU</b> to localize with them.</p>}
+        <IssueCallout paths={['robot.localization.pods']} />
+        <div className="robot-pod-toolbar">
+          {localization.pods.length > 0 && <div className="robot-pod-select" role="group" aria-label="Odometry wheel to configure">
+            {localization.pods.map((wheel, index) => <button key={index} type="button" className="button"
+              aria-label={`Odometry wheel ${index + 1}`} aria-pressed={index === podIndex}
+              onClick={() => setSelectedPod(index)} title={wheel.name}>O{index + 1}
+              <CountBadge issues={issuesUnder(`robot.localization.pods.${index}`)} /></button>)}
+          </div>}
+          <button type="button" className="button" onClick={addPod}>Add odometry wheel</button>
         </div>
-        <div className="robot-metrics robot-pod-metrics">
-          <div><span>Rotation offset ({ui.distanceUnit})</span>
-            <strong data-testid="odometry-rotation-offset">{displayNumber(toDistance(trackingWheelOffset(pod, geometry.poseOrigin)))}</strong>
+        {!pod && <p className="empty-state">No odometry wheels yet. Add two or more with different rolling directions to use tracking-wheel localization.</p>}
+        {pod && <>
+          <div className="robot-fields" key={`pod-${podIndex}`}>
+            <TextInput label="Odometry hardware-map name" value={pod.name} path={`${podPath}.name`} mono wide
+              hint="Usually the motor port name the encoder is plugged into."
+              onChange={name => updatePod(wheel => { wheel.name = name })} />
+            {distanceField('Odometry offset x', pod.x - geometry.poseOrigin.x,
+              value => updatePod(wheel => { wheel.x = geometry.poseOrigin.x + value }), `${podPath}.signedOffset`)}
+            {distanceField('Odometry offset y', pod.y - geometry.poseOrigin.y,
+              value => updatePod(wheel => { wheel.y = geometry.poseOrigin.y + value }))}
+            <NumberInput label={`Odometry rolling direction (${ui.angleUnit})`} value={toAngle(pod.rollingDirection)}
+              hint="0 = forward, 90 = left"
+              onChange={value => updatePod(wheel => { wheel.rollingDirection = fromAngle(value) })} />
+            {distanceField('Odometry diameter', pod.diameter,
+              value => updatePod(wheel => { wheel.diameter = value }), `${podPath}.diameter`)}
+            <NumberInput label="Odometry counts per wheel rev" value={pod.countsPerRevolution} path={`${podPath}.countsPerRevolution`}
+              hint="Decoded counts, including gearing"
+              onChange={value => updatePod(wheel => { wheel.countsPerRevolution = value })}
+              onClear={() => updatePod(wheel => { wheel.countsPerRevolution = null })} />
+            <SelectInput label="Odometry encoder direction" value={pod.direction} hint="Relative to SDK Forward counts" onChange={value =>
+              updatePod(wheel => { wheel.direction = value === '1' ? 1 : -1 })}>
+              <option value={1}>Positive</option><option value={-1}>Negative</option>
+            </SelectInput>
           </div>
-          <div><span>Distance per tick ({ui.distanceUnit}/tick)</span>
-            <strong>{podScale === null ? 'Unknown' : displayNumber(toDistance(podScale))}</strong>
+          <div className="robot-metrics robot-pod-metrics">
+            <div><span>Rotation offset ({ui.distanceUnit})</span>
+              <strong data-testid="odometry-rotation-offset">{displayNumber(toDistance(trackingWheelOffset(pod, geometry.poseOrigin)))}</strong>
+            </div>
+            <div><span>Distance per tick ({ui.distanceUnit}/tick)</span>
+              <strong>{podScale === null ? 'Unknown' : displayNumber(toDistance(podScale))}</strong>
+            </div>
           </div>
+          <p className="muted robot-note">Offsets are measured from the pose origin: +x is forward and +y is left. Rolling direction is counterclockwise from +x.</p>
+          <button type="button" className="button danger-text" onClick={() => {
+            onChange(draft => { draft.robot.localization.pods.splice(podIndex, 1) })
+            setSelectedPod(Math.max(0, podIndex - 1))
+          }}>Remove wheel</button>
+        </>}
+      </details>
+    </>}
+
+    {section === 'tuning' && <>
+      <details open className="card" data-path="limits">
+        <summary>{isPedro ? 'Motion limits and drive scales' : 'Motion and calibration'} {usesDriveScales && <span className={`status-chip ${status}`}>{status}</span>}</summary>
+        <div className="robot-fields">
+          {([
+            ['maxWheelVel', 'Max wheel velocity', 's'],
+            ['minProfileAccel', 'Min profile acceleration', 's²'],
+            ['maxProfileAccel', 'Max profile acceleration', 's²'],
+            ['maxAngVel', 'Max angular velocity', 's'],
+            ['maxAngAccel', 'Max angular acceleration', 's²'],
+          ] as const).filter(([key]) => !isPedro || key !== 'maxAngAccel').map(([key, label, time]) => {
+            const angular = key === 'maxAngVel' || key === 'maxAngAccel'
+            const unit = angular ? ui.angleUnit : ui.distanceUnit
+            const fieldLabel = isPedro && key === 'maxWheelVel' ? 'Nominal path speed' : isPedro && angular ? `${label} (preview estimate)` : label
+            return <NumberInput key={key} label={`${fieldLabel} (${unit}/${time})`} path={`limits.${key}`}
+              value={angular ? toAngle(limits[key]) : toDistance(limits[key])} onChange={value => onChange(draft => {
+                draft.limits[key] = angular ? fromAngle(value) : fromDistance(value)
+              })} />
+          })}
         </div>
-        <p className="muted robot-note">Offsets are measured from the pose origin. +x is forward and +y is left. Rolling direction is counterclockwise from +x. Arrowheads show positive rolling travel.</p>
-        <p className="muted robot-note">Enter decoded counts per wheel revolution, including gearing. Encoder direction is relative to SDK Forward counts. New wheels use a 2-inch diameter assumption and require an encoder count value.</p>
-      </>}
-      {localization.type === 'drive-encoders' && localization.pods.length > 0 &&
-        <p className="robot-note warning">These wheels are stored in the model. Choose Tracking wheels and IMU to use them for localization.</p>}
-    </details>
-
-    <details>
-      <summary>Hardware bindings</summary>
-      <div className="robot-fields">
-        <label className="field robot-wide"><span>IMU hardware-map name</span>
-          <input value={imu.name} onChange={event => {
-            const value = event.currentTarget.value
-            onChange(draft => { draft.robot.imu.name = value })
-          }} />
-        </label>
-        {([['logoFacing', 'Logo faces'], ['usbFacing', 'USB ports face']] as const).map(([key, label]) =>
-          <label key={key} className="field"><span>{label}</span>
-            <select value={imu[key]} onChange={event => {
-              const value = event.currentTarget.value as typeof imu[typeof key]
-              onChange(draft => { draft.robot.imu[key] = value })
-            }}>
-              {HUB_FACINGS.map(facing => <option key={facing}>{facing}</option>)}
-            </select>
-          </label>)}
-
-      </div>
-      <h3>{wheelNames[wheelRole]} wiring reference</h3>
-      <div className="robot-fields" key={wheelRole}>
-        <label className="field"><span>Hub label</span><input value={motor.hub ?? ''} onChange={event => {
-          const value = event.currentTarget.value
-          onChange(draft => { draft.robot.drive.motors[wheelRole].hub = value || undefined })
-        }} /></label>
-        <NumberEditor label="Hub motor port" value={motor.port ?? null}
-          onValueChange={value => onChange(draft => { draft.robot.drive.motors[wheelRole].port = value })}
-          onClear={() => onChange(draft => { delete draft.robot.drive.motors[wheelRole].port })} />
-      </div>
-      <p className="muted robot-note">Configure the devices by name in the Robot Controller. Hub labels and ports are wiring notes.</p>
-    </details>
-
-    <details>
-      <summary>{isPedro ? 'Motion limits and drive scales' : 'Motion and calibration'} {usesDriveScales && <span className="robot-status">{status}</span>}</summary>
-      <div className="robot-fields">
-        {([
-          ['maxWheelVel', 'Max wheel velocity', 's'],
-          ['minProfileAccel', 'Min profile acceleration', 's²'],
-          ['maxProfileAccel', 'Max profile acceleration', 's²'],
-          ['maxAngVel', 'Max angular velocity', 's'],
-          ['maxAngAccel', 'Max angular acceleration', 's²'],
-        ] as const).filter(([key]) => !isPedro || key !== 'maxAngAccel').map(([key, label, time]) => {
-          const angular = key === 'maxAngVel' || key === 'maxAngAccel'
-          const unit = angular ? ui.angleUnit : ui.distanceUnit
-          const fieldLabel = isPedro && key === 'maxWheelVel' ? 'Nominal path speed' : isPedro && angular ? `${label} (preview estimate)` : label
-          return <NumberEditor key={key} label={`${fieldLabel} (${unit}/${time})`}
-            value={angular ? toAngle(limits[key]) : toDistance(limits[key])} onValueChange={value => onChange(draft => {
-              draft.limits[key] = angular ? fromAngle(value) : fromDistance(value)
-            })} />
-        })}
-      </div>
-      {isPedro && <p className="muted robot-note">Pedro controls actual motion from feedback. Angular limits set the playback estimate; they are not enforced by the robot follower.</p>}
-      {usesDriveScales && <><h3>{isPedro ? 'Drive encoder scales' : 'Calibrated values'}</h3>
-      <div className="robot-fields">
-        {CALIBRATION_KEYS.filter(key => !isPedro || ['inPerTick','lateralInPerTick'].includes(key)).map(key => {
-          const value = calibration[key]
-          const hasDistance = key === 'inPerTick' || key === 'lateralInPerTick' || key === 'effectiveTrackWidth'
-          const unit = hasDistance ? ` (${ui.distanceUnit}${key === 'effectiveTrackWidth' ? '' : '/tick'})` : ''
-          const changeCalibration = (next: number | null) => onChange(draft => {
-            draft.calibration[key] = next
-            draft.calibration.provenance = 'unknown'
-            draft.calibration.basis = null
-          })
-          return <NumberEditor key={key} label={calibrationLabels[key] + unit}
-            value={value !== null && hasDistance ? toDistance(value) : value}
-            onValueChange={next => changeCalibration(hasDistance ? fromDistance(next) : next)}
-            onClear={() => changeCalibration(null)} />
-        })}
-      </div>
-      <div className="robot-calibration-actions">
-        {(['assumed', 'measured'] as const).map(provenance => <button className="button" key={provenance} type="button"
-          onClick={() => onChange(draft => { draft.calibration = acknowledgeCalibration(draft, provenance).calibration })}>
-          Record as {provenance}
-        </button>)}
-      </div>
-      {status === 'stale' && <p className="robot-note warning">Geometry or hardware changed. Review calibration before export.</p>}
-      {status === 'assumed' && <p className="robot-note warning">These are assumed values for software verification. Measure and tune on your robot before use.</p>}
-      </>}
-    </details>
-    {project.exportTarget === 'pedro-3.0' && <PedroSettings project={project} onChange={onChange} />}
+        {isPedro && <p className="muted robot-note">Pedro controls actual motion from feedback. Angular limits set the playback estimate; they are not enforced by the robot follower.</p>}
+        {usesDriveScales && <div data-path="calibration"><h3>{isPedro ? 'Drive encoder scales' : 'Calibrated values'}</h3>
+        <IssueCallout paths={['calibration', 'calibration.provenance', 'calibration.basis']} />
+        <div className="robot-fields">
+          {CALIBRATION_KEYS.filter(key => !isPedro || ['inPerTick', 'lateralInPerTick'].includes(key)).map(key => {
+            const value = calibration[key]
+            const hasDistance = key === 'inPerTick' || key === 'lateralInPerTick' || key === 'effectiveTrackWidth'
+            const unit = hasDistance ? ` (${ui.distanceUnit}${key === 'effectiveTrackWidth' ? '' : '/tick'})` : ''
+            const changeCalibration = (next: number | null) => onChange(draft => {
+              draft.calibration[key] = next
+              draft.calibration.provenance = 'unknown'
+              draft.calibration.basis = null
+            })
+            return <NumberInput key={key} label={calibrationLabels[key] + unit} path={`calibration.${key}`}
+              value={value !== null && hasDistance ? toDistance(value) : value}
+              onChange={next => changeCalibration(hasDistance ? fromDistance(next) : next)}
+              onClear={() => changeCalibration(null)} />
+          })}
+        </div>
+        <div className="robot-calibration-actions">
+          {(['assumed', 'measured'] as const).map(provenance => <button className="button" key={provenance} type="button"
+            onClick={() => onChange(draft => { draft.calibration = acknowledgeCalibration(draft, provenance).calibration })}>
+            Record as {provenance}
+          </button>)}
+        </div>
+        <p className="muted robot-note">Editing a value marks calibration as unknown. Record it as <b>assumed</b> (example values) or <b>measured</b> (tuned on your robot).</p>
+        </div>}
+      </details>
+      {isPedro && <PedroSettings project={project} onChange={onChange} />}
+    </>}
   </section>
 }
 

@@ -59,14 +59,18 @@ published. The GitHub Actions workflow rebuilds and deploys it after pushes to `
 
 ## Use the editor
 
-1. Open **Robot inspector**. Configure the chassis, four wheel positions and
-   rollers, motor names and directions, encoder directions, and IMU mounting.
-   The diagram and ideal wheel/encoder signs follow the project.
-2. Under **Odometry wheels**, add each wheel's offset from the pose origin,
+1. Open **Robot inspector**. It has four sections: **Hardware**, **Drivetrain**,
+   **Localization** and **Tuning**. **Hardware** lists every hardware-map name
+   (drive motors, IMU, odometry encoders and mechanisms) in one editable table;
+   **Copy list** copies it for checking the Robot Controller configuration.
+   Under **Drivetrain**, configure the chassis, four wheel positions and rollers,
+   motor directions and encoder directions. Click a wheel in the diagram to
+   select it. The diagram and ideal wheel/encoder signs follow the project.
+2. Under **Localization**, set the IMU mounting, then add each odometry wheel's offset from the pose origin,
    rolling direction, diameter, decoded counts per wheel revolution,
    hardware-map name and encoder direction. Select **Tracking wheels and IMU**
    to use them. The localizer compensates rotational travel automatically.
-3. Review **Pedro tuning** independently of Road Runner calibration. Set the
+3. Under **Tuning**, review **Pedro tuning** independently of Road Runner calibration. Set the
    measured speeds, natural deceleration, feedback, feedforward, braking and
    completion parameters, then record their provenance. Robot geometry and
    localization changes make prior tuning stale. In drive-encoder mode, also
@@ -77,11 +81,12 @@ published. The GitHub Actions workflow rebuilds and deploys it after pushes to `
    handles. Choose **Constant**, **Linear**, or **Tangent** heading interpolation.
    **Smooth join** aligns the selected curve's initial tangent with the preceding
    move; it does not guarantee curvature continuity or physical tracking.
-5. Under **Robot inspector → Custom devices**, choose an Intake, Flywheel,
-   Custom motor, Positional servo or Continuous servo preset. Set its hardware
+5. Under **Robot inspector → Hardware → Mechanisms**, add an Intake, Flywheel,
+   Servo, CR servo or Motor. Set its hardware
    name, direction, limits and control settings; place its D marker on the
-   chassis. New devices stay disabled until configured and enabled. Matching
-   names still need to be configured in the Robot Controller.
+   chassis. New devices stay disabled until configured and enabled; a checklist
+   shows what is still missing. Matching names still need to be configured in
+   the Robot Controller.
 6. Add lines, relative turns and waits as needed. Lines hold heading. Turns keep
    their signed angle, including full revolutions. Adjacent Pedro moves export
    as one `CompoundPath`; turns, waits and standalone device steps end that block.
@@ -101,7 +106,11 @@ published. The GitHub Actions workflow rebuilds and deploys it after pushes to `
 8. Save/Open readable project files, or use Undo/Redo for configuration and
    route changes. Save before closing the page. **Export Java** downloads the
    selected backend's Java sources, project, resolved route, manifest and
-   integration guide. Resolve listed export errors first.
+   integration guide. The **Problems** bar at the bottom of the window shows
+   whether the project is ready to export. Expand it to see errors (which block
+   export) and warnings, grouped by area; **Go to** opens the setting that needs
+   attention. The same messages appear next to the affected fields, and the
+   section tabs and route steps show error/warning counts.
 
 See [the custom-device guide](docs/devices.md) for RPM/encoder units, optional
 velocity PIDF, servo ranges and stop positions, hardware ownership, action

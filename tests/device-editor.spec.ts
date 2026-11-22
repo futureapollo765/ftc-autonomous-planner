@@ -10,8 +10,8 @@ async function download(page:Page,name:RegExp) {
   return readFile(await (await event).path());
 }
 async function addDevice(page:Page,preset:string,hardware:string) {
-  await page.getByRole('combobox',{name:'Device preset',exact:true}).selectOption(preset);
-  await page.getByRole('button',{name:'Add device',exact:true}).click();
+  const labels:Record<string,string>={intake:'intake',flywheel:'flywheel',servo:'servo','continuous-servo':'cr servo',motor:'motor'};
+  await page.getByRole('button',{name:`Add ${labels[preset]}`,exact:true}).click();
   await expect(page.getByLabel('Enable device',{exact:true})).not.toBeChecked();
   await expect(page.getByLabel('Device hardware-map name',{exact:true})).toHaveValue('');
   await page.getByLabel('Device hardware-map name',{exact:true}).fill(hardware);
@@ -107,6 +107,9 @@ test('servo and continuous-servo configuration exports Road Runner and preserves
   await page.getByRole('button',{name:'Robot inspector',exact:true}).click();
   await page.getByRole('button',{name:'Configure device 1: Claw',exact:true}).click();
   await page.getByRole('button',{name:'Remove device',exact:true}).click();
+  // A device still used by the route asks for confirmation first.
+  await expect(page.getByText('1 action will need a new device.')).toBeVisible();
+  await page.getByRole('button',{name:'Remove',exact:true}).click();
   await expect(page.locator('.validation')).toContainText('removed or is missing');
   await addDevice(page,'servo','replacement');
   const saved=parseProject((await download(page,/^Save project$/)).toString());

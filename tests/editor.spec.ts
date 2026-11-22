@@ -26,6 +26,7 @@ test('robot inspector updates wheel signs, checks hardware, and tracks calibrati
   await expect(exportButton).toBeEnabled();
   await page.getByRole('button', { name: 'Robot inspector' }).click();
   await expect(page.getByLabel(/Top-down chassis/)).toBeVisible();
+  await page.getByRole('tab', { name: /Drivetrain/ }).click();
   const wheelRow = page.getByRole('row', { name: /Wheel travel/ });
   const strafe = page.getByRole('button', { name: 'Strafe left' });
   await strafe.click();
@@ -43,14 +44,19 @@ test('robot inspector updates wheel signs, checks hardware, and tracks calibrati
   await page.getByLabel('Body length (in)').fill('18');
   await expect(page.getByText('Calibration stale', { exact: true })).toBeVisible();
   await expect(exportButton).toBeDisabled();
-  await expect(page.getByText(/Review calibration after the geometry or hardware change/)).toBeVisible();
+  // The problems panel names the blocking issue in readable terms and links to it.
+  await page.getByRole('button', { name: /blocks? export/ }).click();
+  await expect(page.locator('.problems-list').getByText(/Review calibration after the geometry or hardware change/)).toBeVisible();
+  await page.getByRole('button', { name: /Go to Drive calibration/ }).click();
+  await expect(page.getByRole('tab', { name: /Tuning/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.issue-callout').getByText(/Review calibration after the geometry or hardware change/)).toBeVisible();
 
-  await page.getByText('Hardware bindings', { exact: true }).click();
+  await page.getByRole('tab', { name: /Localization/ }).click();
   await page.getByLabel('USB ports face').selectOption('DOWN');
-  await expect(page.locator('.validation').getByText(/Choose a direction perpendicular to the logo-facing direction/)).toBeVisible();
+  await expect(page.locator('[data-path="robot.imu.usbFacing"]').getByText(/Choose a direction perpendicular to the logo-facing direction/)).toBeVisible();
   await expect(page.getByText('Geometric preview', { exact: true })).toBeVisible();
   await page.getByLabel('USB ports face').selectOption('FORWARD');
-  await page.getByText(/^Motion and calibration/).click();
+  await page.getByRole('tab', { name: /Tuning/ }).click();
   await page.getByRole('button', { name: 'Record as assumed' }).click();
   await expect(page.getByText('Calibration assumed', { exact: true })).toBeVisible();
   await expect(exportButton).toBeEnabled();
@@ -242,6 +248,7 @@ test('manually adds odometry wheels, derives offsets, saves and exports an activ
     name: 'empty-odometry.ftcplan.json', mimeType: 'application/json', buffer: Buffer.from(serializeProject(project)),
   });
   await page.getByRole('button', { name: 'Robot inspector', exact: true }).click();
+  await page.getByRole('tab', { name: /Localization/ }).click();
   await page.getByRole('button', { name: 'Add odometry wheel', exact: true }).click();
   await page.getByLabel('Odometry hardware-map name').fill('frontLeft');
   await page.getByLabel('Odometry offset x (in)').fill('2');
@@ -251,22 +258,27 @@ test('manually adds odometry wheels, derives offsets, saves and exports an activ
   await page.getByLabel('Odometry encoder direction').selectOption('-1');
   const offset = page.getByTestId('odometry-rotation-offset');
   await expect.poll(async () => Number(await offset.innerText())).toBeCloseTo(1 - 2 * Math.sqrt(3), 6);
+  await page.getByRole('tab', { name: /Drivetrain/ }).click();
   await page.getByLabel('Pose origin x (in)').fill('1');
+  await page.getByRole('tab', { name: /Localization/ }).click();
   await expect.poll(async () => Number(await offset.innerText())).toBeCloseTo(0.5 - 2 * Math.sqrt(3), 6);
   await expect(page.getByLabel('Odometry offset x (in)')).toHaveValue('1');
+  await page.getByRole('tab', { name: /Drivetrain/ }).click();
   await page.getByLabel('Pose origin x (in)').fill('0');
+  await page.getByRole('tab', { name: /Localization/ }).click();
   await page.getByRole('button', { name: 'Add odometry wheel', exact: true }).click();
   await page.getByLabel('Odometry counts per wheel rev').fill('4096');
   await page.getByLabel('Odometry diameter (in)').fill('1.5');
   await expect(offset).toHaveText('-3');
   await page.getByRole('combobox', { name: 'Localization', exact: true }).selectOption('tracking-wheels');
-  await page.getByText(/^Motion and calibration/).click();
+  await page.getByRole('tab', { name: /Tuning/ }).click();
   await page.getByRole('button', { name: 'Record as assumed' }).click();
   const exportButton = page.getByRole('button', { name: /Export Java/ });
   await expect(exportButton).toBeEnabled();
+  await page.getByRole('tab', { name: /Localization/ }).click();
   await page.getByLabel('Odometry rolling direction (deg)').fill('30');
   await expect(exportButton).toBeDisabled();
-  await expect(page.locator('.validation')).toContainText(/parallel|independent|span/i);
+  await expect(page.locator('.issue-callout')).toContainText(/parallel|independent|span/i);
   await page.getByLabel('Odometry rolling direction (deg)').fill('90');
   await page.getByRole('button', { name: 'Add odometry wheel', exact: true }).click();
   await page.getByRole('button', { name: 'Remove wheel', exact: true }).click();
@@ -274,6 +286,7 @@ test('manually adds odometry wheels, derives offsets, saves and exports an activ
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Odometry wheel 3', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Redo', exact: true }).click();
+  await page.getByRole('tab', { name: /Tuning/ }).click();
   await page.getByRole('button', { name: 'Record as assumed' }).click();
   await expect(exportButton).toBeEnabled();
   const saveEvent = page.waitForEvent('download');
@@ -284,6 +297,7 @@ test('manually adds odometry wheels, derives offsets, saves and exports an activ
   expect(saved.robot.localization.type).toBe('tracking-wheels');
   expect(saved.robot.localization.pods).toHaveLength(2);
   expect(saved.robot.localization.pods[0].signedOffset).toBeCloseTo(1 - 2 * Math.sqrt(3), 8);
+  await page.getByRole('tab', { name: /Localization/ }).click();
   await page.getByRole('button', { name: 'Remove wheel', exact: true }).click();
   await page.getByLabel('Load project file').setInputFiles({name:'restored.ftcplan.json',mimeType:'application/json',buffer:savedBytes});
   await expect(page.getByRole('button', { name: 'Odometry wheel 2', exact: true })).toBeVisible();
@@ -298,9 +312,7 @@ test('manually adds odometry wheels, derives offsets, saves and exports an activ
   expect(archive[prefix + 'TrackingWheelMath.java']).toBeTruthy();
   expect(JSON.parse(strFromU8(archive['manifest.json'])).projectHash).toBe(projectHash(saved));
   await expect(page.getByText('Road Runner trajectory preview', {exact:true})).toBeVisible();
-  await page.getByText(/^Motion and calibration/).click();
-  await page.getByText('Chassis and wheels', {exact:true}).click();
-  await page.getByText('Wheel and motor', {exact:true}).click();
+  await page.getByRole('tab', { name: /Localization/ }).click();
   await page.locator('aside.inspector').evaluate(panel => { panel.scrollTop = 0; });
   await page.setViewportSize({width:1440,height:1500});
   await page.screenshot({path:info.outputPath('odometry-inspector.png'),fullPage:true});

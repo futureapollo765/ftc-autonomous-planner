@@ -22,10 +22,11 @@ test('default Pedro project edits smooth curves, plays, restores and exports rea
   await expect(page.getByText(/Review clearance on the physical field/)).toBeVisible();
   await page.getByRole('button', { name: /Bezier curve/ }).nth(1).click();
   await page.getByLabel('Control 1 Y (in)').fill('-28');
-  await expect(page.locator('.validation')).toContainText('tangents differ');
+  await expect(page.locator('.issue-callout')).toContainText('tangents differ');
+  await expect(page.getByRole('button', { name: /Bezier curve/ }).nth(1).locator('.count-badge')).toHaveText('1');
   await page.getByRole('button', { name: 'Smooth join', exact: true }).click();
   await expect(page.getByLabel('Control 1 Y (in)')).toHaveValue('-40');
-  await expect(page.locator('.validation')).not.toContainText('tangents differ');
+  await expect(page.locator('.issue-callout', { hasText: 'tangents differ' })).toHaveCount(0);
   await page.getByLabel('Heading interpolation').selectOption('linear');
   await page.getByLabel('End heading (deg)').fill('90');
   await page.getByRole('button', { name: '+ Turn', exact: true }).click();
@@ -65,6 +66,7 @@ test('Pedro uses manually configured arbitrary odometry offsets and independent 
   await page.goto('/');
   await expect(page.getByText('Pedro path preview', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Robot inspector', exact: true }).click();
+  await page.getByRole('tab', { name: /Localization/ }).click();
   // Existing example pods are inactive and unknown until their encoder scale is supplied.
   await page.getByRole('button', { name: 'Odometry wheel 1', exact: true }).click();
   await page.getByLabel('Odometry hardware-map name').fill('frontLeft');
@@ -81,6 +83,7 @@ test('Pedro uses manually configured arbitrary odometry offsets and independent 
   const exportButton = page.getByRole('button', { name: /Export Java/ });
   await expect(exportButton).toBeDisabled();
   await expect(page.getByText('Calibration stale', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: /Tuning/ }).click();
   await page.getByRole('button', { name: 'Record Pedro as assumed' }).click();
   await expect(exportButton).toBeEnabled();
   await page.getByLabel('Heading P (power/rad)', { exact: true }).fill('2');
@@ -94,13 +97,14 @@ test('Pedro uses manually configured arbitrary odometry offsets and independent 
   expect(config).toContain('POD_DIRECTIONS = new int[]{-1, 1}');
   expect(strFromU8(archive[prefix + 'PlannerPedroLocalizer.java'])).toContain('trackingMath.solve(distances, rotation)');
   await expect(page.getByText('Pedro path preview', { exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: /Localization/ }).click();
   await page.getByLabel('Odometry rolling direction (deg)').fill('30');
   await expect(exportButton).toBeDisabled();
-  await expect(page.locator('.validation')).toContainText(/parallel|independent|span/i);
+  await expect(page.locator('.issue-callout')).toContainText(/parallel|independent|span/i);
   await page.getByLabel('Odometry rolling direction (deg)').fill('90');
+  await page.getByRole('tab', { name: /Tuning/ }).click();
   await page.getByRole('button', { name: 'Record Pedro as assumed' }).click();
-  await page.getByText('Chassis and wheels', { exact: true }).click();
-  await page.getByText('Wheel and motor', { exact: true }).click();
+  await page.getByRole('tab', { name: /Localization/ }).click();
   await page.locator('aside.inspector').evaluate(panel => { panel.scrollTop = 0; });
   await page.screenshot({ path: info.outputPath('pedro-odometry-inspector.png'), fullPage: true });
 });

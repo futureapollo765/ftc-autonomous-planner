@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import type { Device, Project } from '../../../packages/project/index.ts'
-import { createDevice, type DevicePreset } from '../../../packages/project/devices.ts'
+import { createDevice, validateDevices, type DevicePreset } from '../../../packages/project/devices.ts'
 import { displayAngle, displayDistance, storedAngle, storedDistance } from '../../../packages/geometry/index.ts'
+import { NumberInput, SelectInput, TextInput, Toggle } from './fields.tsx'
+import { CountBadge, IssueContext, SeverityIcon, humanize } from './issues.tsx'
 
 type Props = {
   project: Project
@@ -12,155 +14,208 @@ type Props = {
   onPlace: () => void
 }
 
-function DeviceNumber({ label, value, onChange, nullable = false }: {
-  label: string; value: number | null; onChange: (value: number | null) => void; nullable?: boolean
-}) {
-  const [draft, setDraft] = useState<{ text: string; value: number | null } | null>(null)
-  const current = draft && (draft.value === value || (draft.value !== null && value !== null &&
-    Math.abs(draft.value - value) < 1e-12 * Math.max(1, Math.abs(value))))
-  const formatted = value === null ? '' : Number(value.toPrecision(10))
-  return <label className="field"><span>{label}</span><input type="number" inputMode="decimal" step="any"
-    value={current ? draft.text : formatted} placeholder={nullable ? 'Unknown' : undefined}
-    onFocus={() => setDraft({ text: String(formatted), value })} onBlur={() => setDraft(null)}
-    onChange={event => {
-      const { value: text, valueAsNumber: number, validity } = event.currentTarget
-      const next = Number.isFinite(number) ? number : nullable && !text && !validity.badInput ? null : value
-      setDraft({ text, value: next })
-      if (Number.isFinite(number) || (nullable && !text && !validity.badInput)) onChange(next)
-    }} /></label>
-}
+const PRESETS: { id: DevicePreset; label: string; icon: string; hint: string }[] = [
+  { id: 'intake', label: 'Intake', icon: '⟲', hint: 'Motor run by power' },
+  { id: 'flywheel', label: 'Flywheel', icon: '◎', hint: 'Motor run at a target RPM' },
+  { id: 'servo', label: 'Servo', icon: '◐', hint: 'Positional servo, 0–1' },
+  { id: 'continuous-servo', label: 'CR servo', icon: '↻', hint: 'Continuous-rotation servo run by power' },
+  { id: 'motor', label: 'Motor', icon: '⚙', hint: 'Generic motor run by power' },
+]
 
-function MotorSettings({ device, update }: { device: Extract<Device, { kind: 'motor' }>; update: (mutate: (device: Device) => void) => void }) {
+export const deviceKindLabel = (device: Device) => device.kind === 'servo' ? 'Positional servo'
+  : device.kind === 'continuous-servo' ? 'Continuous servo'
+  : device.mode === 'velocity' ? 'Motor · velocity' : 'Motor · power'
+
+const deviceIcon = (device: Device) => device.kind === 'servo' ? '◐' : device.kind === 'continuous-servo' ? '↻' : device.mode === 'velocity' ? '◎' : '⚙'
+
+type Update = (mutate: (device: Device) => void) => void
+
+function MotorSettings({ device, update, path }: { device: Extract<Device, { kind: 'motor' }>; update: Update; path: string }) {
   return <>
     <div className="robot-fields">
-      <label className="field"><span>Motor control</span><select value={device.mode} onChange={event => {
-        const mode = event.currentTarget.value as typeof device.mode
-        update(item => { if (item.kind === 'motor') item.mode = mode })
-      }}><option value="power">Power</option><option value="velocity">Velocity (RPM)</option></select></label>
-      <label className="field"><span>Zero-power behavior</span><select value={device.zeroPowerBehavior} onChange={event => {
-        const behavior = event.currentTarget.value as typeof device.zeroPowerBehavior
-        update(item => { if (item.kind === 'motor') item.zeroPowerBehavior = behavior })
-      }}><option value="BRAKE">Brake</option><option value="FLOAT">Float</option></select></label>
-      {device.mode === 'power' ? <DeviceNumber label="Maximum power" value={device.maxPower} onChange={value => {
-        if (value !== null) update(item => { if (item.kind === 'motor') item.maxPower = value })
-      }} /> : <>
-        <DeviceNumber label="Decoded counts per mechanism rev" value={device.countsPerRevolution} nullable onChange={value => update(item => {
-          if (item.kind === 'motor') item.countsPerRevolution = value
-        })} />
-        <DeviceNumber label="Maximum speed (RPM)" value={device.maxRpm} nullable onChange={value => update(item => {
-          if (item.kind === 'motor') item.maxRpm = value
-        })} />
+      <SelectInput label="Motor control" value={device.mode} onChange={value =>
+        update(item => { if (item.kind === 'motor') item.mode = value as typeof device.mode })}>
+        <option value="power">Power</option><option value="velocity">Velocity (RPM)</option>
+      </SelectInput>
+      <SelectInput label="Zero-power behavior" value={device.zeroPowerBehavior} onChange={value =>
+        update(item => { if (item.kind === 'motor') item.zeroPowerBehavior = value as typeof device.zeroPowerBehavior })}>
+        <option value="BRAKE">Brake</option><option value="FLOAT">Float</option>
+      </SelectInput>
+      {device.mode === 'power' ? <NumberInput label="Maximum power" value={device.maxPower} path={`${path}.maxPower`} hint="0 to 1"
+        onChange={value => update(item => { if (item.kind === 'motor') item.maxPower = value })} /> : <>
+        <NumberInput label="Decoded counts per mechanism rev" value={device.countsPerRevolution} path={`${path}.countsPerRevolution`}
+          hint="At the mechanism shaft, including gearing"
+          onChange={value => update(item => { if (item.kind === 'motor') item.countsPerRevolution = value })}
+          onClear={() => update(item => { if (item.kind === 'motor') item.countsPerRevolution = null })} />
+        <NumberInput label="Maximum speed (RPM)" value={device.maxRpm} path={`${path}.maxRpm`}
+          onChange={value => update(item => { if (item.kind === 'motor') item.maxRpm = value })}
+          onClear={() => update(item => { if (item.kind === 'motor') item.maxRpm = null })} />
       </>}
     </div>
     {device.mode === 'velocity' && <>
-      <p className="muted robot-note">Counts refer to the mechanism shaft, including gearing. RPM commands use the motor encoder and the Robot Controller's velocity control.</p>
       <label className="device-checkbox"><input type="checkbox" checked={device.velocityPidf !== null} onChange={event => {
         const enabled = event.currentTarget.checked
         update(item => { if (item.kind === 'motor') item.velocityPidf = enabled ? { p: 0, i: 0, d: 0, f: 0 } : null })
       }} />Use custom velocity PIDF</label>
       {device.velocityPidf ? <div className="robot-fields">{(['p', 'i', 'd', 'f'] as const).map(key =>
-        <DeviceNumber key={key} label={`Velocity ${key.toUpperCase()}`} value={device.velocityPidf![key]} onChange={value => {
-          if (value !== null) update(item => { if (item.kind === 'motor' && item.velocityPidf) item.velocityPidf[key] = value })
-        }} />)}</div> : <p className="muted robot-note">Uses the configured motor's controller coefficients. Enable custom PIDF only when you have tuned values.</p>}
+        <NumberInput key={key} label={`Velocity ${key.toUpperCase()}`} value={device.velocityPidf![key]} path={`${path}.velocityPidf.${key}`}
+          onChange={value => update(item => { if (item.kind === 'motor' && item.velocityPidf) item.velocityPidf[key] = value })} />)}</div>
+        : <p className="muted robot-note">Uses the Robot Controller’s default velocity coefficients. Enable custom PIDF only when you have tuned values.</p>}
     </>}
+    <p className="muted robot-note">{device.mode === 'velocity' ? 'RPM may be negative to reverse rotation.' : 'Power ranges from −1 to 1.'} The motor stops when the route completes, on a Stop action, or on failure.</p>
   </>
 }
 
-function ServoSettings({ device, update }: { device: Extract<Device, { kind: 'servo' }>; update: (mutate: (device: Device) => void) => void }) {
+function ServoSettings({ device, update, path }: { device: Extract<Device, { kind: 'servo' }>; update: Update; path: string }) {
   return <>
     <div className="robot-fields">
-      <DeviceNumber label="Minimum position" value={device.minPosition} onChange={value => {
-        if (value !== null) update(item => { if (item.kind === 'servo') item.minPosition = value })
-      }} />
-      <DeviceNumber label="Maximum position" value={device.maxPosition} onChange={value => {
-        if (value !== null) update(item => { if (item.kind === 'servo') item.maxPosition = value })
-      }} />
+      <NumberInput label="Minimum position" value={device.minPosition} path={`${path}.minPosition`}
+        onChange={value => update(item => { if (item.kind === 'servo') item.minPosition = value })} />
+      <NumberInput label="Maximum position" value={device.maxPosition} path={`${path}.maxPosition`}
+        onChange={value => update(item => { if (item.kind === 'servo') item.maxPosition = value })} />
     </div>
-    <p className="muted robot-note">Positions are normalized from 0 to 1. Limit the range to your mechanism's measured travel.</p>
+    <p className="muted robot-note">Positions are normalized 0–1. Limit the range to your mechanism’s measured travel.</p>
     <label className="device-checkbox"><input type="checkbox" checked={device.stopPosition !== null} onChange={event => {
       const enabled = event.currentTarget.checked
       update(item => { if (item.kind === 'servo') item.stopPosition = enabled ? item.minPosition : null })
     }} />Use stop position</label>
-    {device.stopPosition !== null && <DeviceNumber label="Stop position" value={device.stopPosition} onChange={value => {
-      if (value !== null) update(item => { if (item.kind === 'servo') item.stopPosition = value })
-    }} />}
+    {device.stopPosition !== null && <NumberInput label="Stop position" value={device.stopPosition} path={`${path}.stopPosition`}
+      onChange={value => update(item => { if (item.kind === 'servo') item.stopPosition = value })} />}
     <p className="muted robot-note">{device.stopPosition === null
       ? 'Holds its last commanded position when the route ends. No position is commanded before Start.'
-      : 'Returns to this position on a Stop action or when the route ends, after Start. Choose a position with safe mechanical clearance.'}</p>
+      : 'Returns to this position on a Stop action or when the route ends. Choose a position with safe mechanical clearance.'}</p>
   </>
 }
 
 export function DeviceInspector({ project, selectedId, onSelect, onChange, placing, onPlace }: Props) {
-  const [preset, setPreset] = useState<DevicePreset>('intake')
+  const issues = useContext(IssueContext)
+  const [confirmRemove, setConfirmRemove] = useState<string>()
   const devices = project.robot.devices ?? []
-  const device = devices.find(item => item.id === selectedId) ?? devices[0]
-  const update = (mutate: (item: Device) => void) => onChange(draft => {
+  const index = Math.max(0, devices.findIndex(item => item.id === selectedId))
+  const device = devices[index]
+  const path = `robot.devices.${index}`
+  const update: Update = mutate => onChange(draft => {
     const item = draft.robot.devices?.find(item => item.id === device?.id)
     if (item) mutate(item)
   })
-  const references = device ? project.routine.steps.reduce((count,step)=>count + (step.type==='device' && step.deviceId===device.id ? 1 : 0)
-    + ('x' in step ? (step.markers ?? []).filter(marker=>marker.deviceId===device.id).length : 0),0) : 0
+  const usage = (id: string) => project.routine.steps.reduce((count, step) => count + (step.type === 'device' && step.deviceId === id ? 1 : 0)
+    + ('x' in step ? (step.markers ?? []).filter(marker => marker.deviceId === id).length : 0), 0)
+  const deviceIssues = (i: number) => issues.filter(issue => issue.path.startsWith(`robot.devices.${i}.`))
+  // What would block export if this device were enabled now.
+  const readiness = (i: number) => {
+    const item = devices[i]
+    if (!item || item.enabled) return []
+    const trial = structuredClone(project)
+    trial.robot.devices![i].enabled = true
+    return validateDevices(trial).filter(issue => issue.path.startsWith(`robot.devices.${i}.`) && issue.severity === 'error')
+  }
+  const references = device ? usage(device.id) : 0
   const origin = project.robot.geometry.poseOrigin
-  return <details open className="device-inspector">
-    <summary>Custom devices <span className="robot-status">{devices.length}</span></summary>
-    <p className="muted robot-note">Add motors and servos for intakes, flywheels, feeders, claws, or other mechanisms. New devices stay disabled until configured.</p>
-    <div className="device-add">
-      <label className="field"><span>Device preset</span><select value={preset} onChange={event => setPreset(event.currentTarget.value as DevicePreset)}>
-        <option value="intake">Intake</option><option value="flywheel">Flywheel</option><option value="servo">Positional servo</option>
-        <option value="continuous-servo">Continuous servo</option><option value="motor">Custom motor</option>
-      </select></label>
-      <button type="button" onClick={() => {
-        const created = createDevice(project, preset)
-        onChange(draft => { (draft.robot.devices ??= []).push(created) })
-        onSelect(created.id)
-      }}>Add device</button>
+  const todo = device ? readiness(index) : []
+
+  return <section className="card device-inspector" aria-labelledby="mechanisms-title" data-path="robot.devices">
+    <div className="card-head">
+      <div>
+        <h3 id="mechanisms-title">Mechanisms <span className="count">{devices.length}</span></h3>
+        <p className="muted">Motors and servos for intakes, flywheels, feeders, claws and other mechanisms.</p>
+      </div>
     </div>
-    {devices.length > 0 && <div className="device-list" role="group" aria-label="Device to configure">
-      {devices.map((item, index) => <button type="button" key={item.id} aria-pressed={item.id === device?.id}
-        onClick={() => onSelect(item.id)} aria-label={`Configure device ${index + 1}: ${item.label || 'Unnamed'}`}>
-        <span>D{index + 1} · {item.label || 'Unnamed'}</span><small>{item.enabled ? 'Enabled' : 'Disabled'}</small>
-      </button>)}
-    </div>}
+    <div className="preset-grid" role="group" aria-label="Add a mechanism">
+      {PRESETS.map(preset => <button key={preset.id} type="button" className="preset" title={preset.hint}
+        aria-label={`Add ${preset.label.toLowerCase()}`} onClick={() => {
+          const created = createDevice(project, preset.id)
+          onChange(draft => { (draft.robot.devices ??= []).push(created) })
+          onSelect(created.id)
+        }}><span className="preset-icon" aria-hidden="true">{preset.icon}</span><span>+ {preset.label}</span></button>)}
+    </div>
+    {!devices.length && <p className="empty-state">No mechanisms yet. Add one above; it starts disabled so the route stays exportable while you configure it.</p>}
+    {devices.length > 0 && <ul className="device-list" aria-label="Mechanisms">
+      {devices.map((item, i) => {
+        const found = deviceIssues(i)
+        const errors = found.some(issue => issue.severity === 'error')
+        const chip = errors ? ['error', 'Fix errors'] : !item.enabled ? (found.length || readiness(i).length ? ['warning', 'Needs setup'] : ['muted', 'Disabled']) : ['ok', 'Enabled']
+        return <li key={item.id} className={`device-row${item.id === device?.id ? ' selected' : ''}`}>
+          <button type="button" className="device-select" aria-pressed={item.id === device?.id} onClick={() => onSelect(item.id)}
+            aria-label={`Configure device ${i + 1}: ${item.label || 'Unnamed'}`}>
+            <span className="device-icon" aria-hidden="true">{deviceIcon(item)}</span>
+            <span className="device-text">
+              <span>D{i + 1} · {item.label || 'Unnamed'}</span>
+              <small>{deviceKindLabel(item)} · <code>{item.hardwareName || 'no name'}</code></small>
+            </span>
+            <span className={`status-chip ${chip[0]}`}>{chip[1]}</span>
+          </button>
+          <Toggle label={`Enable ${item.label || `device ${i + 1}`}`} hideLabel checked={item.enabled}
+            onChange={enabled => onChange(draft => { const target = draft.robot.devices?.[i]; if (target) target.enabled = enabled })} />
+        </li>
+      })}
+    </ul>}
+
     {device && <div className="device-settings" key={device.id}>
-      <div className="robot-fields">
-        <label className="field robot-wide"><span>Device label</span><input value={device.label} onChange={event => {
-          const label = event.currentTarget.value; update(item => { item.label = label })
-        }} /></label>
-        <label className="field robot-wide"><span>Device hardware-map name</span><input value={device.hardwareName} placeholder="Enter configured device name" onChange={event => {
-          const name = event.currentTarget.value; update(item => { item.hardwareName = name })
-        }} /></label>
-        <label className="field"><span>Device direction</span><select value={device.direction} onChange={event => {
-          const direction = event.currentTarget.value === '1' ? 1 : -1; update(item => { item.direction = direction })
-        }}><option value={1}>Forward</option><option value={-1}>Reverse</option></select></label>
+      <div className="device-settings-head">
+        <span className="device-icon large" aria-hidden="true">{deviceIcon(device)}</span>
+        <div><strong>D{index + 1} · {device.label || 'Unnamed'}</strong><small>{deviceKindLabel(device)}</small></div>
+        <CountBadge issues={deviceIssues(index)} />
       </div>
-      <label className="device-checkbox"><input type="checkbox" checked={device.enabled} onChange={event => {
-        const enabled = event.currentTarget.checked; update(item => { item.enabled = enabled })
-      }} />Enable device</label>
-      <p className="robot-note muted">{device.enabled ? 'Enabled devices are bound by name in the exported robot code. Outputs change only through route actions after Start.' : 'Disabled devices remain in the model and are not connected by the exported code.'}</p>
-      <h3>Placement on chassis</h3>
-      <div className="robot-fields">
-        {(['x', 'y'] as const).map(axis => <DeviceNumber key={axis} label={`Device offset ${axis} (${project.ui.distanceUnit})`}
-          value={displayDistance(device.mount[axis] - origin[axis], project.ui.distanceUnit)} onChange={value => {
-            if (value !== null) update(item => { item.mount[axis] = origin[axis] + storedDistance(value, project.ui.distanceUnit) })
-          }} />)}
-        <DeviceNumber label={`Device orientation (${project.ui.angleUnit})`} value={displayAngle(device.mount.heading, project.ui.angleUnit)} onChange={value => {
-          if (value !== null) update(item => { item.mount.heading = storedAngle(value, project.ui.angleUnit) })
-        }} />
+
+      <div className={`enable-panel ${device.enabled ? 'on' : todo.length ? 'todo' : 'ready'}`}>
+        <Toggle label="Enable device" checked={device.enabled} onChange={enabled => update(item => { item.enabled = enabled })} />
+        {device.enabled
+          ? <p>Bound by name in the exported code. Outputs change only through route actions after Start.</p>
+          : todo.length
+            ? <><p>Disabled. Complete these before enabling:</p>
+              <ul className="checklist">{todo.map((issue, i) => <li key={i}><SeverityIcon severity="warning" /><span><b>{humanize(issue.path.split('.')[3] ?? '')}</b> — {issue.message}</span></li>)}</ul></>
+            : <p>Disabled but ready. Enable it to bind it in the exported code.</p>}
       </div>
-      <button type="button" className="device-place" aria-pressed={placing} onClick={onPlace}>{placing ? 'Click chassis to place device' : 'Place device on chassis'}</button>
-      <p className="muted robot-note">Drag a D marker or use the fields. +x is forward; +y is left. Placement is a visual reference and does not change actuator direction.</p>
-      <h3>Control settings</h3>
-      {device.kind === 'motor' && <MotorSettings device={device} update={update} />}
-      {device.kind === 'servo' && <ServoSettings device={device} update={update} />}
-      {device.kind === 'continuous-servo' && <DeviceNumber label="Maximum power" value={device.maxPower} onChange={value => {
-        if (value !== null) update(item => { if (item.kind === 'continuous-servo') item.maxPower = value })
-      }} />}
-      {device.kind !== 'servo' && <p className="muted robot-note">{device.kind === 'motor' && device.mode === 'velocity' ? 'RPM may be positive or negative to select rotation direction.' : 'Power ranges from −1 to 1.'} Motors and continuous servos stop at route completion, Stop, or failure.</p>}
-      <p className="muted robot-note">{references} route action{references === 1 ? '' : 's'} use this device. Removing it leaves those actions to be reassigned or deleted.</p>
-      <button type="button" className="device-remove" onClick={() => {
-        onChange(draft => { draft.robot.devices = draft.robot.devices?.filter(item => item.id !== device.id) })
-        onSelect(devices.find(item => item.id !== device.id)?.id)
-      }}>Remove device</button>
+
+      <h4>Identity</h4>
+      <div className="robot-fields">
+        <TextInput label="Device label" value={device.label} path={`${path}.label`} wide
+          onChange={label => update(item => { item.label = label })} />
+        <TextInput label="Device hardware-map name" value={device.hardwareName} path={`${path}.hardwareName`} wide mono
+          placeholder="Enter configured device name" hint="Exactly as named in the Robot Controller configuration"
+          onChange={name => update(item => { item.hardwareName = name })} />
+        <SelectInput label="Device direction" value={device.direction} onChange={value =>
+          update(item => { item.direction = value === '1' ? 1 : -1 })}>
+          <option value={1}>Forward</option><option value={-1}>Reverse</option>
+        </SelectInput>
+      </div>
+
+      <h4>Control settings</h4>
+      {device.kind === 'motor' && <MotorSettings device={device} update={update} path={path} />}
+      {device.kind === 'servo' && <ServoSettings device={device} update={update} path={path} />}
+      {device.kind === 'continuous-servo' && <>
+        <NumberInput label="Maximum power" value={device.maxPower} path={`${path}.maxPower`} hint="0 to 1"
+          onChange={value => update(item => { if (item.kind === 'continuous-servo') item.maxPower = value })} />
+        <p className="muted robot-note">Power ranges from −1 to 1. The servo stops when the route completes, on a Stop action, or on failure.</p>
+      </>}
+
+      <h4>Placement on chassis</h4>
+      <div className="robot-fields">
+        {(['x', 'y'] as const).map(axis => <NumberInput key={axis} label={`Device offset ${axis} (${project.ui.distanceUnit})`}
+          value={displayDistance(device.mount[axis] - origin[axis], project.ui.distanceUnit)}
+          onChange={value => update(item => { item.mount[axis] = origin[axis] + storedDistance(value, project.ui.distanceUnit) })} />)}
+        <NumberInput label={`Device orientation (${project.ui.angleUnit})`} value={displayAngle(device.mount.heading, project.ui.angleUnit)}
+          onChange={value => update(item => { item.mount.heading = storedAngle(value, project.ui.angleUnit) })} />
+      </div>
+      <button type="button" className="button device-place" aria-pressed={placing} onClick={onPlace}>{placing ? 'Click chassis to place device' : 'Place device on chassis'}</button>
+      <p className="muted robot-note">+x is forward; +y is left. Placement is a visual reference only and does not change actuator direction.</p>
+
+      <div className="device-footer">
+        <span className="muted">{references ? `Used by ${references} route action${references === 1 ? '' : 's'}` : 'Not used in the route yet'}</span>
+        {confirmRemove === device.id
+          ? <span className="confirm-remove">
+              <span>{references ? `${references} action${references === 1 ? '' : 's'} will need a new device.` : 'Remove this mechanism?'}</span>
+              <button type="button" className="button danger" onClick={() => {
+                onChange(draft => { draft.robot.devices = draft.robot.devices?.filter(item => item.id !== device.id) })
+                onSelect(devices.find(item => item.id !== device.id)?.id)
+                setConfirmRemove(undefined)
+              }}>Remove</button>
+              <button type="button" className="button" onClick={() => setConfirmRemove(undefined)}>Cancel</button>
+            </span>
+          : <button type="button" className="button danger-text device-remove" onClick={() => references ? setConfirmRemove(device.id) : (
+              onChange(draft => { draft.robot.devices = draft.robot.devices?.filter(item => item.id !== device.id) }),
+              onSelect(devices.find(item => item.id !== device.id)?.id))}>Remove device</button>}
+      </div>
     </div>}
-  </details>
+  </section>
 }
