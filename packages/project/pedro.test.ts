@@ -69,7 +69,13 @@ test('autonomous policy is validated independently of calibration and mount conf
   const project = pedroExampleProject();
   const basis = calibrationBasis(project);
   const config = configurationHash(project);
-  assert.equal(pedroRuntimeSettings(project).maxDrivePower, 0.2);
+  assert.equal(pedroRuntimeSettings(project).maxDrivePower, 1);
+  assert.equal(pedroRuntimeSettings(project).maxPathSpeed, 1);
+  assert.equal(pedroRuntimeSettings(project).useStartupPowerRamp, false);
+  project.pedroRuntime = {maxPathSpeed: 1.1, maxDrivePower: 0.35, useStartupPowerRamp: true};
+  assert.equal(pedroRuntimeSettings(project).maxDrivePower, 0.35);
+  assert.equal(pedroRuntimeSettings(project).useStartupPowerRamp, true);
+  assert.ok(errors(project).some(issue => issue.path === 'pedroRuntime.maxPathSpeed'));
   project.robot.imu.orientationConfirmed = true;
   project.pedroRuntime = { maxDrivePower: 0, headingDeadbandDegrees: 180, useSavedCalibration: false, requireSavedCalibration: true };
   assert.equal(calibrationBasis(project), basis);

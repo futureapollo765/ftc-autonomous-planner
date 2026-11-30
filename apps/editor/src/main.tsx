@@ -29,8 +29,9 @@ import { resolveForBackend } from "../../../packages/planning/select.ts";
 import { moveRoutePoint, smoothBezierJoin } from "../../../packages/geometry/curves.ts";
 import { RobotInspector, type RobotFocus } from "./RobotInspector.tsx";
 import { Field } from "./Field.tsx";
-import { defaultDeviceCommand } from "../../../packages/project/devices.ts";
+import { actionTargets, defaultDeviceCommand } from "../../../packages/project/devices.ts";
 import { createPathMarker, movePathMarker, pathMarkers, updatePathMarkerCommand } from "../../../packages/project/markers.ts";
+import { MoveTimingEditor } from './MoveTimingEditor.tsx';
 import { DeviceActionEditor, deviceActionSummary } from "./DeviceActionEditor.tsx";
 import { DevicePreview } from "./DevicePreview.tsx";
 import { browserOnly, exportProject, loadServerProject, previewProject } from "./services.ts";
@@ -72,7 +73,7 @@ function App() {
   }>(() => ({ past: [], present: startupDraft.project ?? pedroExampleProject(), future: [] }));
   const project = history.present;
   const isPedro = project.exportTarget === "pedro-3.0";
-  const devices = project.robot.devices ?? [];
+  const devices = actionTargets(project);
   const previewLabel = browserOnly ? "Browser path preview" : isPedro ? "Pedro path preview" : "Road Runner trajectory preview";
   const draftBaseline = useRef(startupDraft.raw);
   const [draftPaused, setDraftPaused] = useState(!!startupDraft.problem);
@@ -606,7 +607,10 @@ function App() {
                             ? `${distance(item.x).toFixed(1)}, ${distance(item.y).toFixed(1)} ${project.ui.distanceUnit}`
                             : item.type === "turn"
                               ? `${angle(item.angle).toFixed(1)} ${project.ui.angleUnit}`
-                              : item.type === 'device' ? deviceActionSummary(item) : `${item.seconds} s`}
+                              : item.type === 'device' ? deviceActionSummary(item, devices.some(device => device.id === item.deviceId && device.kind === 'group')) : `${item.seconds} s`}
+                          {'x' in item && item.timing && (item.timing.mode === 'duration'
+                            ? ` · ${item.timing.seconds} s target`
+                            : ` · ${Number(distance(item.timing.speed).toFixed(2))} ${project.ui.distanceUnit}/s`)}
                         </small>
                       </span>
                       <CountBadge issues={stepIssues} label={`Step ${index + 1}`} />
@@ -619,7 +623,7 @@ function App() {
                       aria-label={`Path action: ${deviceLabel(marker.deviceId)} at ${Number((marker.progress*100).toFixed(1))}% of move ${index+1}`}
                       onClick={()=>{setSelected(index);setSelectedMarkerId(marker.id);}}>
                       <span>◈ {deviceLabel(marker.deviceId)}</span>
-                      <small>{Number((marker.progress*100).toFixed(1))}% · {deviceActionSummary({type:'device',...marker})}</small>
+                      <small>{Number((marker.progress*100).toFixed(1))}% · {deviceActionSummary({type:'device',...marker}, devices.some(device => device.id === marker.deviceId && device.kind === 'group'))}</small>
                       <CountBadge issues={markerIssues} />
                     </button>;})}
                   </React.Fragment>);})}
@@ -798,6 +802,7 @@ function App() {
                         />
                       ))}
                   </div>
+                  {'x' in step && <MoveTimingEditor project={project} index={selected} change={change} />}
                 </section>
               )}
               <details className="section" data-path="field">

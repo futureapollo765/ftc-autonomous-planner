@@ -692,3 +692,10 @@
   flex: none;
   white-space: nowrap;
 }
+
+.actuator-group { min-width: 0; border: 1px solid var(--border); border-radius: 6px; margin: 12px 0 0; padding: 10px; display: grid; gap: 8px; }
+.actuator-group legend { padding: 0 4px; font-weight: 600; }
+.group-member { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.group-member > div:first-child { flex: 1 1 100px; overflow-wrap: anywhere; }
+.group-member > div:first-child > small { display: block; }
+.group-member > .field { flex: 1 1 100px; }

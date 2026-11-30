@@ -1,14 +1,14 @@
 import { useId, useState } from 'react';
 import type { DeviceStep, Project } from '../../../packages/project/index.ts';
-import { defaultDeviceCommand } from '../../../packages/project/devices.ts';
+import { actionTargets, defaultDeviceCommand } from '../../../packages/project/devices.ts';
 import { SelectInput } from './fields.tsx';
 import { fieldIssueProps, useIssuesAt } from './issues.tsx';
 
-export function deviceActionSummary(step: DeviceStep): string {
+export function deviceActionSummary(step: DeviceStep, group = false): string {
   if (step.command === 'stop') return 'Stop';
   if (step.value === undefined) return 'Choose a target';
   const value = Number(step.value.toFixed(3));
-  return step.command === 'power' ? `${Number((step.value * 100).toFixed(1))}% power`
+  return step.command === 'power' ? `${Number((step.value * 100).toFixed(1))}% ${group ? 'input' : 'power'}`
     : step.command === 'velocity' ? `${value} RPM` : `Position ${value}`;
 }
 
@@ -17,7 +17,7 @@ export function DeviceActionEditor({project,step,onChange,trigger='step',path}: 
   /** Issue path of this action, e.g. routine.steps.2 or routine.steps.0.markers.1 */
   path?:string;
 }) {
-  const devices = project.robot.devices ?? [];
+  const devices = actionTargets(project);
   const device = devices.find(device => device.id === step.deviceId);
   const primary = device ? defaultDeviceCommand(device).command : step.command;
   const options = new Set([primary, ...(device?.kind !== 'servo' || device.stopPosition !== null ? ['stop' as const] : []), step.command]);
@@ -25,7 +25,7 @@ export function DeviceActionEditor({project,step,onChange,trigger='step',path}: 
   const valueId = useId();
   const valuePath = path ? `${path}.value` : undefined;
   const valueField = fieldIssueProps(valuePath, useIssuesAt(valuePath));
-  const label = step.command === 'power' ? 'Power (%)' : step.command === 'velocity' ? 'Target speed (RPM)' : 'Servo position (0–1)';
+  const label = step.command === 'power' ? (device?.kind === 'group' ? 'Group input (%)' : 'Power (%)') : step.command === 'velocity' ? 'Target speed (RPM)' : 'Servo position (0–1)';
   const range = !device ? undefined : step.command === 'power' && device.kind !== 'servo' ? `Limit ±${Number((device.maxPower*100).toFixed(1))}%`
     : step.command === 'velocity' && device.kind === 'motor' ? (device.maxRpm === null ? 'Set a maximum RPM on the device' : `Limit ±${device.maxRpm} RPM`)
     : step.command === 'position' && device.kind === 'servo' ? `Range ${device.minPosition}–${device.maxPosition}` : undefined;
@@ -37,7 +37,7 @@ export function DeviceActionEditor({project,step,onChange,trigger='step',path}: 
         if (next) onChange(defaultDeviceCommand(next));
       }}>
         {!device && <option value={step.deviceId}>Missing device</option>}
-        {devices.map(device=><option key={device.id} value={device.id}>{device.label}{device.enabled?'':' (disabled)'}</option>)}
+        {devices.map(device=><option key={device.id} value={device.id}>{device.label}{device.kind==='group'?' (group)':device.enabled?'':' (disabled)'}</option>)}
       </SelectInput>
       <SelectInput label="Device command" value={step.command} path={path ? `${path}.command` : undefined} onChange={value=>{
         const command = value as DeviceStep['command'];
@@ -45,7 +45,7 @@ export function DeviceActionEditor({project,step,onChange,trigger='step',path}: 
           {type:'device',deviceId:step.deviceId,command,value:device ? defaultDeviceCommand(device).value : 0});
       }}>
         {[...options].map(command=><option key={command} value={command}>{
-          {power:'Set power',velocity:'Set speed',position:'Set position',stop:'Stop / stop position'}[command]
+          {power:device?.kind === 'group' ? 'Set group input' : 'Set power',velocity:'Set speed',position:'Set position',stop:'Stop / stop position'}[command]
         }{command !== primary && command !== 'stop' ? ' (incompatible)' : ''}</option>)}
       </SelectInput>
       {step.command !== 'stop' && <div className={valueField.className} data-path={valuePath}>

@@ -26,13 +26,17 @@ export function createSdkFixture(): Project {
     { ...motor, enabled: true, id: 'test-output-a', hardwareName: 'testMotor', direction: -1 },
     { ...servo, enabled: true, id: 'test-output-b', hardwareName: 'testServo' },
   ];
+  base.robot.actuatorGroups = [{
+    id: 'test-pair', label: 'Paired axes',
+    members: [{deviceId: 'test-output-a', scale: 1}, {deviceId: 'test-output-b', scale: -.5}],
+  }];
   base.routine = {
     start: { x: 0, y: 0, heading: Math.PI / 2 },
     steps: [
       { type: 'line', x: 0, y: 36 },
       { type: 'bezier', x: 24, y: 36, control1: { x: 0, y: 44 }, control2: { x: 24, y: 44 },
-        headingMode: 'linear', endHeading: Math.PI },
-      { type: 'bezier', x: 24, y: 12, control1: { x: 24, y: 28 }, control2: { x: 24, y: 20 }, headingMode: 'constant' },
+        headingMode: 'linear', endHeading: Math.PI, timing: {mode: 'duration', seconds: 5} },
+      { type: 'bezier', x: 24, y: 12, control1: { x: 24, y: 28 }, control2: { x: 24, y: 20 }, headingMode: 'constant', timing: {mode: 'speed', speed: 6} },
       { type: 'bezier', x: 0, y: 0, control1: { x: 24, y: 4 }, control2: { x: 8, y: 0 }, headingMode: 'tangent' },
     ],
   };

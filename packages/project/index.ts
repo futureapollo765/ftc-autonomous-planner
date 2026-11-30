@@ -7,6 +7,8 @@ import {
   CALIBRATION_KEYS, DEFAULT_PEDRO_RUNTIME, KINEMATICS_KEYS, PEDRO_CALIBRATION_KEYS, projectSchema, WHEEL_ROLES,
 } from './schema.ts'
 import type { Calibration, PedroCalibration, Point, Project } from './schema.ts'
+import { moveTravelLength, moveSpeedLimit } from './timing.ts'
+import { pedroCurveControls } from '../geometry/markers.ts'
 import { cubicStationaryParameter } from '../geometry/curves.ts'
 import { validateDevices } from './devices.ts'
 
@@ -316,6 +318,7 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
     }
     if (!imu.orientationConfirmed) add('robot.imu.orientationConfirmed', 'Pedro autonomous requires physical IMU mounting confirmation before it can arm.', 'warning')
     if (runtime.maxDrivePower < 0 || runtime.maxDrivePower > 1) add('pedroRuntime.maxDrivePower', 'Enter a wheel power cap from 0 to 1.')
+    if (runtime.maxPathSpeed <= 0 || runtime.maxPathSpeed > 1) add('pedroRuntime.maxPathSpeed', 'Enter a fraction of calibrated speed above zero and at most 1.')
     positive('pedroRuntime.headingKpLimit', runtime.headingKpLimit)
     const deadband = runtime.headingDeadbandDegrees
     if (deadband < 0 || deadband >= 180 || (tuning?.headingTolerance != null && deadband * Math.PI / 180 >= tuning.headingTolerance)) {
@@ -352,6 +355,10 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
   }
   withinField(routine.start, 'routine.start')
   let position: Point = routine.start
+  let blockSeconds = 0
+  let hasTimedMove = false
+  const watchdog = pedro && routine.steps.some(step => 'timing' in step && step.timing)
+    ? project.pedroCalibration?.pathTimeoutSeconds : null
   let lastTravelTangent: number | undefined
   routine.steps.forEach((step, i) => {
     const path = `routine.steps.${i}`
@@ -378,10 +385,39 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
         withinField(step.control2, `${path}.control2`)
       case 'line':
       case 'spline':
+        if (step.timing || watchdog) {
+          const length = moveTravelLength(position, step, project.exportTarget)
+          const setting = step.timing
+          if (setting) {
+            const key = setting.mode === 'speed' ? 'speed' : 'seconds'
+            const value = setting.mode === 'speed' ? setting.speed : setting.seconds
+            positive(`${path}.timing.${key}`, value)
+            if (!Number.isFinite(length)) add(path, 'Path length exceeds the supported numeric range.')
+            else if (value > 0) {
+              const requested = setting.mode === 'speed' ? value : length / value
+              if (requested > limits.maxWheelVel) {
+                add(`${path}.timing.${key}`, 'This move requests more than the global speed limit. Its effective speed will be capped.', 'warning')
+              }
+              if (requested === 0 || !Number.isFinite(length / moveSpeedLimit(setting, length, limits.maxWheelVel))) {
+                add(`${path}.timing.${key}`, 'The selected speed and travel distance cannot produce a finite positive travel time.')
+              }
+            }
+          }
+          if (watchdog) {
+            hasTimedMove ||= Boolean(setting)
+            blockSeconds += length / moveSpeedLimit(setting, length, limits.maxWheelVel)
+            const next = routine.steps[i + 1]
+            if (!next || !('x' in next)) {
+              if (hasTimedMove && blockSeconds >= watchdog) {
+                add(path, 'Nominal travel time reaches the motion block timeout. Increase the timeout or shorten the scheduled travel time.', 'warning')
+              }
+              hasTimedMove = false
+              blockSeconds = 0
+            }
+          }
+        }
         if (pedro && step.type === 'spline') {
-          const handleLength = Math.hypot(step.x - position.x, step.y - position.y) / 3
-          const first = {x: position.x + Math.cos(step.startTangent) * handleLength, y: position.y + Math.sin(step.startTangent) * handleLength}
-          const second = {x: step.x - Math.cos(step.endTangent) * handleLength, y: step.y - Math.sin(step.endTangent) * handleLength}
+          const [first, second] = pedroCurveControls(position, step)
           if (cubicStationaryParameter(position, first, second, step) !== undefined) {
             add(path, 'The converted Pedro curve has a stationary point or cusp. Adjust the spline tangents.')
           }

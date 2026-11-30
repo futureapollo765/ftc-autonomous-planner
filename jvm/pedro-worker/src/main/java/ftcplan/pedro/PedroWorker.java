@@ -1,11 +1,13 @@
 package ftcplan.pedro;
 
 import com.google.gson.Gson;
+import com.pedropathing.config.ConfigVar;
 import com.pedropathing.math.Pose;
 import com.pedropathing.math.Vector2D;
 import com.pedropathing.paths.AtomicPath;
 import com.pedropathing.paths.CompoundPath;
 import com.pedropathing.paths.Path;
+import com.pedropathing.paths.PathTracker;
 import com.pedropathing.paths.Piecewise;
 import com.pedropathing.paths.curves.Curve;
 import com.pedropathing.paths.curves.Line;
@@ -33,7 +35,7 @@ public final class PedroWorker {
         Point start, end;
         Point[] controls;
         double angle, seconds;
-        Double value;
+        Double value, speedLimit;
         Integer stepIndex;
         Marker[] markers;
     }
@@ -47,7 +49,10 @@ public final class PedroWorker {
         Path path;
         Marker[] markers;
         double[] markerParameters;
-        Move(int stepIndex, Path path, Marker[] markers) {
+        final double speedLimit;
+        Move(int stepIndex, Path path, Marker[] markers, double speedLimit) {
+            if (!Double.isFinite(speedLimit) || speedLimit <= 0) throw new IllegalArgumentException("Move speed must be finite and positive");
+            this.speedLimit = speedLimit;
             this.stepIndex = stepIndex; this.path = path; this.markers = markers == null ? new Marker[0] : markers;
         }
     }
@@ -163,7 +168,8 @@ public final class PedroWorker {
             Operation operation = motion.operations[operationIndex];
             switch (operation.type) {
                 case "line": case "bezier":
-                    moves.add(new Move(operation.stepIndex == null ? operationIndex : operation.stepIndex, path(operation), operation.markers)); break;
+                    moves.add(new Move(operation.stepIndex == null ? operationIndex : operation.stepIndex, path(operation), operation.markers,
+                            operation.speedLimit == null ? motion.constraints.maxWheelVel : Math.min(motion.constraints.maxWheelVel, operation.speedLimit))); break;
                 case "turn":
                     flush(segments, moves);
                     finite(operation.angle, "Turn angle");
@@ -266,12 +272,21 @@ public final class PedroWorker {
         Vector2D previousTangent = null;
         List<Double> parameters = new ArrayList<>(parameters(path));
         List<Double> times = new ArrayList<>();
+        int childIndex = 0;
+        List<Piecewise.Segment<Path>> children = ((CompoundPath) path).segments();
+        double previousParameter = 0;
         for (double parameter : parameters) {
+            // Each interval ends at or before a child boundary. At the boundary itself
+            // use the speed of the move just traversed; the next interval starts there.
+            double midpoint = (previousParameter + parameter) / 2;
+            while (childIndex + 1 < children.size() && midpoint >= children.get(childIndex + 1).startT()) childIndex++;
+            double speedLimit = routeSegment.moves.get(childIndex).speedLimit;
+            previousParameter = parameter;
             Pose point = path.get(parameter);
             Sample previous = last(result);
             double distance = Math.hypot(point.x() - previous.x, point.y() - previous.y);
             double headingDelta = Angle.error(previous.heading, point.heading());
-            double elapsed = Math.max(distance / constraints.maxWheelVel, Math.abs(headingDelta) / constraints.maxAngVel);
+            double elapsed = Math.max(distance / speedLimit, Math.abs(headingDelta) / constraints.maxAngVel);
             if (elapsed > 0) {
                 add(result, new Sample(previous.time + elapsed, point.x(), point.y(), previous.heading + headingDelta));
                 result.pathLength += distance;
@@ -363,7 +378,10 @@ public final class PedroWorker {
                 || Math.abs(Angle.error(generatedStart.heading(), start.heading)) > 1e-9) {
             throw new IllegalStateException("Generated route starting pose differs from the resolved motion");
         }
-        Path[] paths = (Path[]) route.getMethod("paths").invoke(null);
+        ConfigVar<Double> velocityLimit = ConfigVar.of(request.motion.constraints.maxWheelVel);
+        boolean timed = java.util.Arrays.stream(request.motion.operations).anyMatch(operation -> operation.speedLimit != null);
+        Path[] paths = timed ? (Path[]) route.getMethod("paths", ConfigVar.class).invoke(null, velocityLimit)
+                : (Path[]) route.getMethod("paths").invoke(null);
         int[][] steps = (int[][]) route.getMethod("stepIndices").invoke(null);
         Object[][] markers = (Object[][]) route.getMethod("markers").invoke(null);
         if (steps.length != paths.length || markers.length != paths.length) throw new IllegalStateException("Generated path metadata differs in length");
@@ -385,6 +403,9 @@ public final class PedroWorker {
                 List<Piecewise.Segment<Path>> children = ((CompoundPath) path).segments();
                 if (steps[nextPath].length != children.size()) throw new IllegalStateException("Generated move metadata differs in length");
                 List<Move> moves = new ArrayList<>();
+                // Apply and revert the emitted modifiers with Pedro's own PathTracker,
+                // just as Follower does on the robot, instead of reading planner metadata.
+                PathTracker tracker = new PathTracker(path);
                 for (int child = 0; child < children.size(); child++) {
                     List<Marker> moveMarkers = new ArrayList<>();
                     for (Object generated : markers[nextPath]) {
@@ -401,14 +422,17 @@ public final class PedroWorker {
                         marker.value = type.getField("value").getDouble(generated);
                         moveMarkers.add(marker);
                     }
-                    Move move = new Move(steps[nextPath][child], children.get(child).value(), moveMarkers.toArray(new Marker[0]));
+                    Move move = new Move(steps[nextPath][child], children.get(child).value(), moveMarkers.toArray(new Marker[0]), velocityLimit.get());
                     move.markerParameters = new double[move.markers.length];
                     for (int marker = 0; marker < move.markers.length; marker++) {
                         move.markerParameters[marker] = (Double) route.getMethod("markerParameter", Curve.class, double.class)
                                 .invoke(null, move.path.curve, move.markers[marker].progress);
                     }
                     moves.add(move);
+                    tracker.advance();
                 }
+                tracker.release();
+                if (velocityLimit.get() != request.motion.constraints.maxWheelVel) throw new IllegalStateException("Generated speed modifier did not restore the global limit");
                 verifyCursor(path, markers[nextPath], moves);
                 plan.add(new Segment(path, moves)); nextPath++;
             }

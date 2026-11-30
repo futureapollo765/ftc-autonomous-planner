@@ -7,6 +7,7 @@ import PlannedPedroAuto from '../export-pedro/templates/PlannedPedroAuto.java?ra
 import PlannedPedroConfig from '../export-pedro/templates/PlannedPedroConfig.java?raw';
 import PlannerPedroRobot from '../export-pedro/templates/PlannerPedroRobot.java?raw';
 import PlannerPedroLocalizer from '../export-pedro/templates/PlannerPedroLocalizer.java?raw';
+import PlannerForesight from '../export-pedro/templates/PlannerForesight.java?raw';
 import PlannerDriveRamp from '../export-pedro/templates/PlannerDriveRamp.java?raw';
 import PlannerHeadingControl from '../export-pedro/templates/PlannerHeadingControl.java?raw';
 import PlannerHeadingSettling from '../export-pedro/templates/PlannerHeadingSettling.java?raw';
@@ -18,7 +19,7 @@ import drive from '../export-roadrunner/templates/PlannerMecanumDrive.java?raw';
 import trackingMath from '../export-roadrunner/templates/TrackingWheelMath.java?raw';
 
 const templates = {
-  PlannedPedroAuto, PlannedPedroConfig, PlannerPedroRobot, PlannerPedroLocalizer, PlannerDriveRamp,
+  PlannedPedroAuto, PlannedPedroConfig, PlannerPedroRobot, PlannerPedroLocalizer, PlannerDriveRamp, PlannerForesight,
   PlannerHeadingControl, PlannerHeadingSettling, PlannerHardwareLookup, ForesightHardwareFingerprint,
   ForesightCalibration, PlannerSensorCheck,
 };

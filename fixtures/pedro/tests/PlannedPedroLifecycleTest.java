@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.ftcplan;
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 import com.pedropathing.follower.Follower;
+import com.pedropathing.config.ConfigVar;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
 import com.qualcomm.robotcore.eventloop.opmode.OpModeManagerImpl.ForceStopException;
@@ -60,7 +61,7 @@ public class PlannedPedroLifecycleTest {
         doAnswer(call -> { stopped.set(true); return null; }).when(auto).sleep(50);
 
         Pose start = PlannedPedroRoute.startPose();
-        Path path = PlannedPedroRoute.paths()[0];
+        Path path = PlannedPedroRoute.paths(ConfigVar.of(30.0))[0];
         Follower follower = mock(Follower.class);
         PlannerPedroLocalizer localizer = mock(PlannerPedroLocalizer.class);
         when(follower.pose()).thenReturn(start);
@@ -86,7 +87,7 @@ public class PlannedPedroLifecycleTest {
             dashboards.when(FtcDashboard::getInstance).thenReturn(dashboard);
             // An invalid operation count makes INIT fail after both owners have been acquired.
             route.when(PlannedPedroRoute::startPose).thenReturn(start);
-            route.when(PlannedPedroRoute::paths).thenReturn(kind == PATH ? new Path[]{path} : new Path[0]);
+            route.when(() -> PlannedPedroRoute.paths(nullable(ConfigVar.class))).thenReturn(kind == PATH ? new Path[]{path} : new Path[0]);
             route.when(PlannedPedroRoute::kinds).thenReturn(new int[]{kind, DEVICE});
             route.when(PlannedPedroRoute::values).thenReturn(badInit ? new double[0] :
                     new double[]{kind == DEVICE ? .5 : 1, .5});

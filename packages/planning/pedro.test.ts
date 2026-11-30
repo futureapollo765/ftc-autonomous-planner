@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { generatePedroRoute } from '../export-pedro/index.ts';
-import { configurationHash, projectHash, withPedroAssumptions, exampleProject } from '../project/index.ts';
+import { validateProject, configurationHash, projectHash, withPedroAssumptions, exampleProject } from '../project/index.ts';
 import { poseAt } from './index.ts';
 import { resolvedGeometryWarnings, resolvePedroProject } from './pedro.ts';
 import { exportPedroBundle } from '../export-pedro/index.ts';
@@ -173,4 +173,50 @@ test('real Pedro line and Bezier geometry matches generated Java through full tu
   } finally {
     await rm(directory, {recursive: true, force: true});
   }
+});
+
+test('connected Pedro moves apply native speed modifiers, restore the default and retain endpoint holds', {timeout: 120_000}, async () => {
+  const project = withPedroAssumptions(exampleProject());
+  project.limits.maxWheelVel = 24;
+  project.routine = {start: {x:0,y:0,heading:0}, steps:[
+    {type:'line', x:12, y:0, timing:{mode:'speed',speed:4}},
+    {type:'bezier', x:24, y:12, control1:{x:20,y:0}, control2:{x:24,y:5}, headingMode:'constant',
+      timing:{mode:'duration',seconds:5}},
+    {type:'line', x:48, y:12},
+    {type:'wait', seconds:1.25},
+  ]};
+  const request = resolvePedroProject(project);
+  const preview = await compileMotion(request);
+  assert.deepEqual(preview.phases.map(phase => phase.type), ['trajectory', 'wait']);
+  near(preview.phases[0].endTime, 3 + 5 + 1, 'segment travel estimates');
+  near(preview.duration, 10.25, 'including explicit endpoint dwell');
+  const temp = await mkdtemp(join(tmpdir(), 'pedro-move-speeds-'));
+  try {
+    const path = join(temp, 'PlannedPedroRoute.java');
+    const worker = fileURLToPath(new URL('../../jvm/pedro-worker/worker.mjs', import.meta.url));
+    const verify = () => execFileSync(process.execPath, [worker, 'verify', path], {
+      input: JSON.stringify(request), encoding:'utf8', stdio:['pipe','pipe','pipe'],
+    });
+    const source = generatePedroRoute(request.motion);
+    await writeFile(path, source);
+    assert.equal(JSON.parse(verify()).maximumTimeError, 0);
+    await writeFile(path, source.replace('velocityLimit, 4.0)', 'velocityLimit, 8.0)'));
+    assert.throws(verify, /differs/);
+  } finally { await rm(temp, {recursive:true, force:true}); }
+});
+
+test('move timing validates duration and reports unreachable speed and watchdog time', () => {
+  const project = withPedroAssumptions(exampleProject());
+  project.limits.maxWheelVel = 10;
+  project.routine = {start:{x:0,y:0,heading:0},steps:[
+    {type:'line',x:30,y:0,timing:{mode:'duration',seconds:.5}},
+    {type:'line',x:60,y:0,timing:{mode:'speed',speed:1}},
+  ]};
+  const issues = validateProject(project, 'export');
+  assert.ok(issues.some(issue => issue.severity === 'warning' && issue.message.includes('global speed limit')));
+  assert.ok(issues.some(issue => issue.severity === 'warning' && issue.message.includes('motion block timeout')));
+  const first = resolvePedroProject(project).motion.operations[0];
+  assert.equal(first.type === 'line' && first.speedLimit, 10);
+  project.routine.steps[0] = {type:'line', x:30,y:0,timing:{mode:'duration',seconds:0}};
+  assert.throws(() => resolvePedroProject(project), /timing.seconds/);
 });

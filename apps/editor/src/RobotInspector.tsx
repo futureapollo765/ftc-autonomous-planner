@@ -10,6 +10,7 @@ import {
 import type { IdealMotion } from '../../../packages/geometry/index.ts'
 import './robot-inspector.css'
 import { PedroSettings } from './PedroSettings.tsx'
+import { ActuatorGroupInspector } from './ActuatorGroupInspector.tsx'
 import { DeviceInspector } from './DeviceInspector.tsx'
 import { HardwareMap } from './HardwareMap.tsx'
 import { NumberInput, SelectInput, TextInput, Toggle } from './fields.tsx'
@@ -495,6 +496,7 @@ export function RobotInspector({ project, onChange, section, onSectionChange, fo
           setPlacingDevice(value => !value)
           document.querySelector<HTMLCanvasElement>('.robot-diagram')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
         }} />
+      <ActuatorGroupInspector project={project} onChange={onChange} />
     </>}
 
     {section === 'drivetrain' && <>

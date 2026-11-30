@@ -1,12 +1,12 @@
-import type { Device, DeviceStep, PathMarker, Project } from './schema.ts';
-import { defaultDeviceCommand } from './devices.ts';
+import type { DeviceStep, PathMarker, Project } from './schema.ts';
+import { defaultDeviceCommand, type ActionTarget } from './devices.ts';
 
 export function pathMarkers(project:Project): {stepIndex:number;marker:PathMarker}[] {
   return project.routine.steps.flatMap((step,stepIndex)=>'x' in step
     ? (step.markers ?? []).map(marker=>({stepIndex,marker})) : []);
 }
 
-export function createPathMarker(project:Project, device:Device, progress:number, action?:DeviceStep):PathMarker {
+export function createPathMarker(project:Project, device:ActionTarget, progress:number, action?:DeviceStep):PathMarker {
   const ids=new Set(pathMarkers(project).map(({marker})=>marker.id));
   let number=1;
   while(ids.has(`marker-${number}`))number++;

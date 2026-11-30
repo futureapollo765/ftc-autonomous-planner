@@ -131,6 +131,8 @@ public final class PlannedPedroConfig {
         positive("DRIVE_STARTUP_POWER_PER_SECOND", DRIVE_STARTUP_POWER_PER_SECOND);
         positive("VELOCITY_TOLERANCE", VELOCITY_TOLERANCE);
         positive("PATH_TIMEOUT_SECONDS", PATH_TIMEOUT_SECONDS);
+        positive("MAX_PATH_SPEED", MAX_PATH_SPEED);
+        if (MAX_PATH_SPEED > 1) throw new IllegalArgumentException("MAX_PATH_SPEED must be <= 1");
         positive("MAX_WHEEL_VEL", MAX_WHEEL_VEL);
         positive("MAX_PROFILE_ACCEL", MAX_PROFILE_ACCEL);
         if (!Double.isFinite(MIN_PROFILE_ACCEL) || MIN_PROFILE_ACCEL >= 0) {

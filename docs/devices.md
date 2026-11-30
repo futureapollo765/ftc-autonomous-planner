@@ -7,6 +7,28 @@ the project and included in either Pedro or Road Runner exports. The devices
 still need matching names and hardware types in the Robot Controller's robot
 configuration.
 
+## Actuator groups
+
+In **Robot inspector → Hardware → Actuator groups**, add a group, name it, and
+select its enabled devices. The group takes a normalized input from −100% to
++100%. For a motor or continuous servo, choose a signed fraction of maximum
+power. For a velocity motor, choose a signed fraction of maximum RPM. For
+example, a 50% group input and a scale of −0.5 on a power device limited to
+0.8 produce −0.2 logical power. Hardware direction still applies.
+
+For a positional servo, enter the positions corresponding to −100% and +100%
+group input within the configured travel range. Intermediate inputs interpolate
+between the endpoints. Zero input commands the midpoint. A group Stop applies
+the device’s configured stop position, or holds the last target if unset.
+
+Select the group under **Action device** for a route step or moving path action.
+One power or stop command updates all members in the same callback. The preview
+shows each device’s resulting target. A later individual or group command
+overrides only the members it addresses. The exported Java accepts the same
+group ID through `devices.apply(groupId, "power", power)` and
+`devices.apply(groupId, "stop", 0)`. A partial hardware failure invokes
+the controller’s shutdown for all owned outputs.
+
 ## Supported devices
 
 | Preset or device | Control | Typical applications |

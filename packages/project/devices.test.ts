@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calibrationBasis, configurationHash, parseProject, pedroExampleProject, serializeProject, validateProject } from './index.ts';
-import { createDevice, defaultDeviceCommand } from './devices.ts';
+import { createActuatorGroup, createDevice, defaultDeviceCommand, expandDeviceAction, newGroupMember } from './devices.ts';
 
 const errors = (project:ReturnType<typeof pedroExampleProject>) => validateProject(project,'export').filter(issue=>issue.severity==='error');
 test('device drafts round-trip without hardware guesses or invalidating drive tuning',()=>{
@@ -63,4 +63,71 @@ test('servo limits and optional completion position are explicit',()=>{
   assert.ok(errors(project).some(issue=>issue.message.includes('stop position')));
   servo.stopPosition=.2;assert.deepEqual(errors(project),[]);
   servo.stopPosition=0;assert.ok(errors(project).some(issue=>issue.path.endsWith('stopPosition')));
+});
+
+test('group commands scale physical outputs, round trip with markers and retain missing references', () => {
+  const project = pedroExampleProject();
+  const motor = createDevice(project, 'motor');
+  if (motor.kind !== 'motor') throw Error('Expected motor');
+  motor.enabled = true; motor.hardwareName = 'axisA'; motor.maxPower = .8;
+  project.robot.devices = [motor];
+  const roller = createDevice(project, 'continuous-servo');
+  if (roller.kind !== 'continuous-servo') throw Error('Expected CR servo');
+  roller.enabled = true; roller.hardwareName = 'axisB'; roller.maxPower = .4;
+  project.robot.devices.push(roller);
+  const group = createActuatorGroup(project);
+  group.members = [{deviceId:motor.id, scale:1}, {deviceId:roller.id, scale:-.5}];
+  project.robot.actuatorGroups = [group];
+  const action = {type:'device' as const, deviceId:group.id, command:'power' as const, value:.5};
+  project.routine.steps = [{type:'line', x:0, y:5, markers:[{id:'mark', progress:.6, deviceId:group.id, command:'power', value:.5}]},
+    {type:'device', deviceId:group.id, command:'stop'}];
+  assert.deepEqual(errors(project), []);
+  assert.deepEqual(parseProject(serializeProject(project)), project);
+  assert.deepEqual(expandDeviceAction(project,action).map(step=>[step.deviceId,step.value]), [[motor.id,.4],[roller.id,-.1]]);
+  assert.deepEqual(expandDeviceAction(project,{...action,command:'stop'}).map(step=>step.command), ['stop','stop']);
+  project.routine.steps.push({...action,value:1.1});
+  assert.ok(errors(project).some(issue=>issue.path==='routine.steps.2.value'));
+  group.members.push({...group.members[0]});
+  assert.ok(errors(project).some(issue=>issue.path==='robot.actuatorGroups.0.members.2.deviceId'));
+  group.members.pop();
+  roller.enabled = false;
+  assert.ok(errors(project).some(issue=>issue.path==='robot.actuatorGroups.0.members.1.deviceId'));
+  project.robot.devices.shift();
+  assert.ok(errors(project).some(issue=>issue.path==='robot.actuatorGroups.0.members.0.deviceId'));
+  assert.notEqual(createDevice(project,'motor').id,motor.id);
+  project.robot.actuatorGroups = [];
+  assert.notEqual(createActuatorGroup(project).id,group.id);
+  assert.ok(errors(project).some(issue=>issue.path==='routine.steps.0.markers.0.deviceId'));
+});
+
+test('mixed group maps signed RPM and positional endpoints and only resets configured servos on stop', () => {
+  const project = pedroExampleProject();
+  const wheel = createDevice(project, 'flywheel');
+  if (wheel.kind !== 'motor') throw Error('Expected motor');
+  Object.assign(wheel,{enabled:true,hardwareName:'wheel',countsPerRevolution:50,maxRpm:2000});
+  project.robot.devices = [wheel];
+  const servo = createDevice(project, 'servo');
+  if (servo.kind !== 'servo') throw Error('Expected positional servo');
+  Object.assign(servo,{enabled:true,hardwareName:'pivot',minPosition:.1,maxPosition:.9});
+  project.robot.devices.push(servo);
+  const group = createActuatorGroup(project);
+  project.robot.actuatorGroups = [group];
+  group.members = [newGroupMember(wheel), newGroupMember(servo)];
+  assert.equal(errors(project).filter(issue=>issue.path.includes('position.')).length, 2);
+  group.members = [{deviceId:wheel.id, scale:-.7, command:'velocity'},
+    {deviceId:servo.id, position:{negative:.9, positive:.2}}];
+  assert.deepEqual(errors(project),[]);
+  assert.deepEqual(parseProject(serializeProject(project)).robot.actuatorGroups,[group]);
+  const drive = (input:number) => expandDeviceAction(project, {type:'device',deviceId:group.id,command:'power',value:input});
+  assert.deepEqual(drive(1).map(step=>[step.command,step.value]),[['velocity',-1400],['position',.2]]);
+  assert.equal(drive(-1)[1].value,.9);
+  assert.equal(drive(0)[1].value,.55);
+  const stop = () => expandDeviceAction(project,{type:'device',deviceId:group.id,command:'stop'});
+  assert.deepEqual(stop().map(step=>step.deviceId),[wheel.id]);
+  servo.stopPosition = .3;
+  assert.deepEqual(stop().map(step=>step.deviceId),[wheel.id,servo.id]);
+  group.members[1] = {deviceId:servo.id,position:{negative:.91,positive:.1}};
+  assert.ok(errors(project).some(issue=>issue.path.endsWith('position.negative')));
+  group.members[0] = {deviceId:wheel.id,scale:1};
+  assert.ok(errors(project).some(issue=>issue.path==='robot.actuatorGroups.0.members.0.deviceId'));
 });

@@ -11,6 +11,10 @@ Road Runner projects remain supported through the motion-library selector.
 The robot inspector also configures intakes, flywheels and generic motor/servo
 devices visually. Place and drag device-action diamonds along the path to run
 mechanisms while driving, with matching preview and both Java exporters.
+Group motors and servos under one actuator command. Give power or velocity
+outputs a signed scale and positional servos their own travel endpoints. Each
+straight move, spline and Bézier can use its own speed limit or target travel
+time. **Wait after arrival** inserts an editable stop at that waypoint.
 
 The versioned project file is authoritative. The editor, preview worker and Java
 export use the same resolved route. The starter uses assumed tuning. Open a

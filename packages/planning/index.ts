@@ -1,3 +1,5 @@
+import { roadRunnerSplineLength } from "../geometry/curves.ts";
+import { moveSpeedLimit } from "../project/timing.ts";
 import {
   configurationHash,
   projectHash,
@@ -15,16 +17,17 @@ export type DeviceOperation = {
 };
 export type DeviceEvent = Omit<DeviceOperation, "type"> & { time: number; markerId?: string; stepIndex?: number };
 export type MoveMarkers = { markers?: PathMarker[]; stepIndex?: number };
+type RoadRunnerMove = MoveMarkers & { speedLimit?: number };
 export type MotionPath = { stepIndex: number; samples: { progress: number; x: number; y: number }[] };
 export type Operation =
-  | ({ type: "line"; x: number; y: number; tangent: number } & MoveMarkers)
+  | ({ type: "line"; x: number; y: number; tangent: number } & RoadRunnerMove)
   | ({
       type: "spline";
       x: number;
       y: number;
       startTangent: number;
       endTangent: number;
-    } & MoveMarkers)
+    } & RoadRunnerMove)
   | { type: "turn"; angle: number }
   | { type: "wait"; seconds: number }
   | DeviceOperation;
@@ -71,16 +74,18 @@ export function resolveProject(project: Project): CompilationRequest {
     );
   let previous = project.routine.start;
   const operations: Operation[] = project.routine.steps.map((step, stepIndex) => {
-    if (step.type === "line") {
+    if (step.type === "line" || step.type === "spline") {
+      const start = previous;
+      previous = { ...previous, x: step.x, y: step.y };
+      const { timing, ...move } = step;
+      const dx = step.x - start.x, dy = step.y - start.y;
+      const length = timing?.mode === "duration" && step.type === "spline"
+        ? roadRunnerSplineLength(start, step, step.startTangent, step.endTangent)
+        : Math.hypot(dx, dy);
+      const override = timing ? { speedLimit: moveSpeedLimit(timing, length, project.limits.maxWheelVel) } : {};
       // JSON saves either signed zero as 0. Resolve its geometric tangent consistently.
-      const deltaY = step.y - previous.y;
-      const tangent = Math.atan2(deltaY === 0 ? 0 : deltaY, step.x - previous.x);
-      previous = { ...previous, x: step.x, y: step.y };
-      return { ...step, tangent, stepIndex };
-    }
-    if (step.type === "spline") {
-      previous = { ...previous, x: step.x, y: step.y };
-      return { ...step, stepIndex };
+      if (move.type === "line") return { ...move, tangent: Math.atan2(dy === 0 ? 0 : dy, dx), stepIndex, ...override };
+      return { ...move, stepIndex, ...override };
     }
     if (step.type === "turn")
       previous = { ...previous, heading: previous.heading + step.angle };

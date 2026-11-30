@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
-import { exampleProject, parseProject, projectHash, serializeProject } from '../packages/project/index.ts';
+import { createDevice } from '../packages/project/devices.ts';
+import { pedroExampleProject, exampleProject, parseProject, projectHash, serializeProject } from '../packages/project/index.ts';
 
 const prefix='TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/';
 async function download(page:Page,name:RegExp) {
@@ -119,4 +120,60 @@ test('servo and continuous-servo configuration exports Road Runner and preserves
   await page.getByRole('button',{name:/Device: Missing device/}).click();
   await page.getByRole('button',{name:'Delete',exact:true}).click();
   await expect(page.getByRole('button',{name:/Export Java/})).toBeEnabled();
+});
+
+test('edits a mixed actuator group and previews its individual outputs from one moving command', async ({page}) => {
+  const project = pedroExampleProject();
+  const drive = createDevice(project, 'motor');
+  if (drive.kind !== 'motor') throw Error('Expected motor');
+  Object.assign(drive, {label:'Axis', hardwareName:'testA', enabled:true, maxPower:.8});
+  project.robot.devices = [drive];
+  const roller = createDevice(project, 'continuous-servo');
+  Object.assign(roller, {label:'Roller', hardwareName:'testB', enabled:true, maxPower:.4});
+  project.robot.devices.push(roller);
+  const spindle = createDevice(project, 'flywheel');
+  Object.assign(spindle, {label:'Spindle', hardwareName:'testC', enabled:true, maxRpm:2000, countsPerRevolution:28});
+  project.robot.devices.push(spindle);
+  const pivot = createDevice(project, 'servo');
+  Object.assign(pivot, {label:'Pivot', hardwareName:'testD', enabled:true, minPosition:.1, maxPosition:.9});
+  project.robot.devices.push(pivot);
+  project.routine.steps = [{type:'line', x:0, y:0, markers:[
+    {id:'mark', progress:0, deviceId:drive.id, command:'power', value:.1},
+  ]}];
+  await page.goto('/');
+  await page.getByLabel('Load project file').setInputFiles({name:'synthetic.ftcplan.json', mimeType:'application/json', buffer:Buffer.from(serializeProject(project))});
+  await page.getByRole('button', {name:'Robot inspector', exact:true}).click();
+  await page.getByRole('button', {name:'Add actuator group', exact:true}).click();
+  await page.getByLabel('Group name', {exact:true}).fill('Linked axes');
+  const member = page.getByLabel('Add group member', {exact:true});
+  await member.selectOption(drive.id);
+  await member.selectOption(roller.id);
+  await page.getByLabel('Output scale for Roller', {exact:true}).fill('-0.5');
+  await member.selectOption(spindle.id);
+  await page.getByLabel('Output scale for Spindle', {exact:true}).fill('-0.5');
+  await member.selectOption(pivot.id);
+  await expect(page.getByRole('button', {name:/Export Java/})).toBeDisabled();
+  await page.getByLabel('Pivot position at −100%', {exact:true}).fill('.2');
+  await page.getByLabel('Pivot position at +100%', {exact:true}).fill('.8');
+  await expect(page.getByRole('button', {name:/Export Java/})).toBeEnabled();
+  await page.getByRole('button', {name:'Autonomous route', exact:true}).click();
+  await page.getByRole('button', {name:/^Path action:/}).click();
+  await page.getByLabel('Action device', {exact:true}).selectOption({label:'Linked axes (group)'});
+  await page.getByLabel('Group input (%)', {exact:true}).fill('50');
+  await expect(page.getByRole('button', {name:/^Path action: Linked axes/})).toBeVisible();
+  await expect(page.getByTestId(`device-state-${drive.id}`)).toContainText('40% power');
+  await expect(page.getByTestId(`device-state-${roller.id}`)).toContainText('-10% power');
+  await expect(page.getByTestId(`device-state-${spindle.id}`)).toContainText('-500 RPM');
+  await expect(page.getByTestId(`device-state-${pivot.id}`)).toContainText('Position 0.65');
+  const saved = parseProject((await download(page, /^Save project$/)).toString());
+  const group = saved.robot.actuatorGroups![0];
+  expect(group.members).toEqual([{deviceId:drive.id,scale:1},{deviceId:roller.id,scale:-.5},
+    {deviceId:spindle.id,scale:-.5,command:'velocity'}, {deviceId:pivot.id,position:{negative:.2,positive:.8}}]);
+  await page.getByLabel('Load project file').setInputFiles({name:'saved-group.ftcplan.json', mimeType:'application/json', buffer:Buffer.from(serializeProject(saved))});
+  await expect(page.getByTestId(`device-state-${pivot.id}`)).toContainText('Position 0.65');
+  const move = saved.routine.steps[0];
+  expect('x' in move && move.markers?.[0].deviceId).toBe(group.id);
+  const files = unzipSync(await download(page, /Export Java/));
+  expect(strFromU8(files[prefix+'PlannedDevices.java'])).toContain(`case "${group.id}"`);
+  expect(strFromU8(files[prefix+'PlannedPedroRoute.java'])).toContain(`"${group.id}", "power", 0.5`);
 });

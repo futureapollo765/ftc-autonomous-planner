@@ -76,11 +76,11 @@ public class SavedProfileRuntimeTest {
             assertEquals(1.5, robot.headingControl().effectiveP(), 0);
             assertSame(robot.headingControl(), config.headingFeedback.get());
             assertEquals(3, config.maxDecelerationConstraint.get(), 0);
-            assertEquals(ForesightConfig.Constraint.NONE, config.maxAccelerationConstraint.get(), 0);
+            assertEquals(PlannedPedroConfig.MAX_PROFILE_ACCEL, config.maxAccelerationConstraint.get(), 0);
             assertEquals(.12, robot.headingLinearBrake(), 0);
             assertEquals(-.02, robot.headingQuadraticBrake(), 0);
             assertTrue(robot.calibrationStatus().contains("MEASURED"));
-            assertEquals(0, robot.startupPowerBudget(), 0);
+            assertFalse(robot.usesStartupPowerRamp());
         }
         assertArrayEquals(original, Files.readAllBytes(profile.toPath()));
         assertEquals(1000.0, PlannedPedroConfig.HEADING_P, 0);
@@ -111,28 +111,42 @@ public class SavedProfileRuntimeTest {
         assertArrayEquals(new byte[] {1}, Files.readAllBytes(profile.toPath()));
     }
 
-    @Test public void realDriveBoundsLongFramesAndDoesNotAccumulateBeforeTheNextPath() throws Exception {
-        double previousCap = PlannedPedroConfig.MAX_DRIVE_POWER;
+    @Test public void defaultDriveActsImmediatelyAndHonorsLiveCapAndStop() {
+        double originalCap = PlannedPedroConfig.MAX_DRIVE_POWER;
         try (PlannerPedroRobot robot = new PlannerPedroRobot(hardware, Pose.zero())) {
             Drivetrain drive = robot.follower.drivetrain;
             DrivePowers forward = new DrivePowers(1, 0, 0);
-            Thread.sleep(75); // INIT time exceeds the maximum active-frame interval.
+            drive.drive(forward, false);
+            assertFalse(robot.usesStartupPowerRamp());
+            assertEquals(1, robot.appliedDrivePowers().forward(), 0);
+            PlannedPedroConfig.MAX_DRIVE_POWER = .02;
+            drive.drive(forward, false);
+            assertEquals(.02, robot.appliedDrivePowers().forward(), 0);
+            drive.drive(DrivePowers.zero(), false);
+            assertEquals(0, robot.appliedDrivePowers().forward(), 0);
+        } finally {
+            PlannedPedroConfig.MAX_DRIVE_POWER = originalCap;
+        }
+    }
+
+    @Test public void optionalBenchRampCannotCarryHoldingPowerIntoNextPath() throws InterruptedException {
+        boolean wasEnabled = PlannedPedroConfig.USE_STARTUP_POWER_RAMP;
+        PlannedPedroConfig.USE_STARTUP_POWER_RAMP = true;
+        try (PlannerPedroRobot robot = new PlannerPedroRobot(hardware, Pose.zero())) {
+            DrivePowers forward = new DrivePowers(1, 0, 0);
+            Drivetrain drive = robot.follower.drivetrain;
+            assertTrue(robot.usesStartupPowerRamp());
             drive.drive(forward, false);
             assertEquals(0, robot.appliedDrivePowers().forward(), 0);
             Thread.sleep(75);
             drive.drive(forward, false);
-            assertEquals(.05, robot.startupPowerBudget(), 1e-9);
-            assertEquals(.05, robot.appliedDrivePowers().forward(), 1e-9);
-            PlannedPedroConfig.MAX_DRIVE_POWER = .02;
-            drive.drive(forward, false);
-            assertEquals(.02, robot.appliedDrivePowers().forward(), 1e-9);
+            assertEquals(.05 * PlannedPedroConfig.DRIVE_STARTUP_POWER_PER_SECOND,
+                    robot.appliedDrivePowers().forward(), 1e-9);
             robot.beginPath();
             drive.drive(forward, false);
             assertEquals(0, robot.appliedDrivePowers().forward(), 0);
-            drive.drive(DrivePowers.zero(), false);
-            assertEquals(0, robot.startupPowerBudget(), 0);
         } finally {
-            PlannedPedroConfig.MAX_DRIVE_POWER = previousCap;
+            PlannedPedroConfig.USE_STARTUP_POWER_RAMP = wasEnabled;
         }
     }
 

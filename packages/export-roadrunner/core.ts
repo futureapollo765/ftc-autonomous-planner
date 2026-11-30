@@ -39,7 +39,11 @@ export function generateRoute(motion: ResolvedMotion): string {
   const operations = motion.operations
     .map((operation, operationIndex) => {
       let markers = "";
+      let velocityArgument = "";
       if (operation.type === "line" || operation.type === "spline") {
+        if (operation.speedLimit !== undefined) {
+          velocityArgument = `, new MinVelConstraint(Arrays.asList(builder.getBaseVelConstraint(), new TranslationalVelConstraint(${number(operation.speedLimit)})))`;
+        }
         const start = previous;
         previous = { ...previous, x: operation.x, y: operation.y };
         if (operation.markers?.length) {
@@ -54,9 +58,9 @@ export function generateRoute(motion: ResolvedMotion): string {
       }
       switch (operation.type) {
         case "line":
-          return markers + `        builder = builder.setTangent(${number(operation.tangent)}).strafeToConstantHeading(new Vector2d(${number(operation.x)}, ${number(operation.y)}));`;
+          return markers + `        builder = builder.setTangent(${number(operation.tangent)}).strafeToConstantHeading(new Vector2d(${number(operation.x)}, ${number(operation.y)})${velocityArgument});`;
         case "spline":
-          return markers + `        builder = builder.setTangent(${number(operation.startTangent)}).splineToConstantHeading(new Vector2d(${number(operation.x)}, ${number(operation.y)}), ${number(operation.endTangent)});`;
+          return markers + `        builder = builder.setTangent(${number(operation.startTangent)}).splineToConstantHeading(new Vector2d(${number(operation.x)}, ${number(operation.y)}), ${number(operation.endTangent)}${velocityArgument});`;
         case "turn":
           return `        builder = builder.turn(${number(operation.angle)});`;
         case "wait":
@@ -69,6 +73,9 @@ export function generateRoute(motion: ResolvedMotion): string {
     })
     .join("\n");
   return `${packageLine}
+import com.acmerobotics.roadrunner.MinVelConstraint;
+import com.acmerobotics.roadrunner.TranslationalVelConstraint;
+import java.util.Arrays;
 import com.acmerobotics.roadrunner.Pose2d;
 import com.acmerobotics.roadrunner.Vector2d;
 import com.acmerobotics.roadrunner.PositionPathSeqBuilder;
@@ -246,6 +253,6 @@ export function exportRoadRunnerBundleWithAssets(
         null,
         2,
       ) + "\n",
-    "INTEGRATION.md": `# Generated robot autonomous\n\nUse the Road Runner quickstart at commit ${pins.quickstartCommit}. Copy this bundle's TeamCode directory into that checkout. The generated classes are confined to the ftcplan package.\n\nThe runtime uses hardware-map names from PlannedRobotConfig. Hub and port references remain wiring notes. Configure those names in the Robot Controller. ${localizationGuide}\n\nBefore pressing Start, place the chassis origin at (${resolved.motion.start.x}, ${resolved.motion.start.y}) inches with heading ${resolved.motion.start.heading} radians, measured counterclockwise from field +X. The OpMode sets this field pose during initialization and captures the encoder and IMU baselines on Start. Stop or failure zeros the drive outputs.\n\nCalibration provenance is **${project.calibration.provenance}**. The example values are assumptions and require robot measurement and Road Runner tuning. Feedforward uses volts, inches/second, and inches/second². Effective track width is a calibrated kinematic parameter. Encoder direction is relative to SDK motor FORWARD counts. RawEncoder removes motor direction before applying encoder direction.\n\nRoad Runner path markers use each move’s arc-length fraction (0 at its start, 1 at its end). Native afterDisp callbacks follow commanded trajectory progress, preserving the continuous motion profile; actual robot tracking can lag the planned trigger location. Same-position markers follow their listed order, and endpoint markers run before a following standalone device command. Physical trigger placement requires robot testing.\n\nThe preview describes commanded motion. Physical tracking and calibration require robot testing. ${hasDevices ? "This export includes configured mechanism actions." : "This export contains drivetrain actions only."}\n\n${hasDevices ? deviceIntegrationGuide : ""}`,
+    "INTEGRATION.md": `# Generated robot autonomous\n\nUse the Road Runner quickstart at commit ${pins.quickstartCommit}. Copy this bundle's TeamCode directory into that checkout. The generated classes are confined to the ftcplan package.\n\nThe runtime uses hardware-map names from PlannedRobotConfig. Hub and port references remain wiring notes. Configure those names in the Robot Controller. ${localizationGuide}\n\nBefore pressing Start, place the chassis origin at (${resolved.motion.start.x}, ${resolved.motion.start.y}) inches with heading ${resolved.motion.start.heading} radians, measured counterclockwise from field +X. The OpMode sets this field pose during initialization and captures the encoder and IMU baselines on Start. Stop or failure zeros the drive outputs.\n\nCalibration provenance is **${project.calibration.provenance}**. The example values are assumptions and require robot measurement and Road Runner tuning. Feedforward uses volts, inches/second, and inches/second². Effective track width is a calibrated kinematic parameter. Encoder direction is relative to SDK motor FORWARD counts. RawEncoder removes motor direction before applying encoder direction.\n\nRoad Runner path markers use each move’s arc-length fraction (0 at its start, 1 at its end). Native afterDisp callbacks follow commanded trajectory progress, preserving the continuous motion profile; actual robot tracking can lag the planned trigger location. Same-position markers follow their listed order, and endpoint markers run before a following standalone device command. Physical trigger placement requires robot testing.\n\nPer-move travel speed limits are combined with the drivetrain’s wheel and angular velocity limits. A target travel time supplies a nominal translation speed from the move’s geometric length. The native trajectory profile also applies acceleration and braking, so an actual move can take longer. A Wait step holds for its configured duration.\n\nThe preview describes commanded motion. Physical tracking and calibration require robot testing. ${hasDevices ? "This export includes configured mechanism actions." : "This export contains drivetrain actions only."}\n\n${hasDevices ? deviceIntegrationGuide : ""}`,
   };
 }

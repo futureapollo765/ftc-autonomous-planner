@@ -47,6 +47,19 @@ public class PlannedDevicesTest {
         verify(servo, times(1)).setPower(0);
     }
 
+    @Test public void oneGroupCallSetsAndStopsMembersAtTheirConfiguredRatios() {
+        try (PlannedDevices devices = open()) {
+            devices.start();
+            clearInvocations(motor, servo);
+            devices.apply("test-pair", "power", .8);
+            verify(motor).setPower(.8);
+            verify(servo).setPower(-.4);
+            devices.apply("test-pair", "stop", 0);
+            verify(motor).setPower(0);
+            verify(servo).setPower(0);
+        }
+    }
+
     @Test public void activeSensorAliasIsRejectedBeforeAnyWrite() {
         DcMotorEx sensor = (DcMotorEx) hardware.get(PlannedPedroConfig.POD_NAMES[0]);
         hardware.put("testMotor", sensor);

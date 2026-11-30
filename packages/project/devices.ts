@@ -1,17 +1,92 @@
-import { WHEEL_ROLES, type Device, type DeviceStep, type Project } from './schema.ts';
+import { WHEEL_ROLES, type ActuatorGroup, type Device, type DeviceStep, type Project } from './schema.ts';
 import type { Issue } from './index.ts';
 
 export type DevicePreset = 'intake' | 'flywheel' | 'motor' | 'servo' | 'continuous-servo';
-export function createDevice(project: Project, preset: DevicePreset): Device {
+export type ActionTarget = Device | (ActuatorGroup & {kind: 'group'; enabled: true; maxPower: 1});
+
+export function actionTargets(project: Project): ActionTarget[] {
+  return [...(project.robot.devices ?? []), ...(project.robot.actuatorGroups ?? []).map(group => ({
+    ...group, kind: 'group' as const, enabled: true as const, maxPower: 1 as const,
+  }))];
+}
+
+export function newGroupMember(device: Device): ActuatorGroup['members'][number] {
+  if (device.kind === 'servo') return {deviceId: device.id, position: {negative:null, positive:null}};
+  if (device.kind === 'motor' && device.mode === 'velocity') return {deviceId: device.id, scale:1, command:'velocity'};
+  return {deviceId: device.id, scale:1};
+}
+
+export function routeActionCount(project: Project, id: string): number {
+  return project.routine.steps.reduce((count, step) => count
+    + (step.type === 'device' && step.deviceId === id ? 1 : 0)
+    + ('x' in step ? (step.markers ?? []).filter(marker => marker.deviceId === id).length : 0), 0);
+}
+
+function availableId(project: Project, prefix: string): string {
   const ids = new Set([
-    ...(project.robot.devices ?? []).map(device => device.id),
+    ...actionTargets(project).map(target => target.id),
+    ...(project.robot.actuatorGroups ?? []).flatMap(group => group.members.map(member => member.deviceId)),
     ...project.routine.steps.flatMap(step => step.type === 'device' ? [step.deviceId] : []),
     ...project.routine.steps.flatMap(step => 'x' in step ? (step.markers ?? []).map(marker=>marker.deviceId) : []),
   ]);
   let index = 1;
-  while (ids.has(`device-${index}`)) index++;
+  while (ids.has(`${prefix}-${index}`)) index++;
+  return `${prefix}-${index}`;
+}
+
+export function createActuatorGroup(project: Project): ActuatorGroup {
+  return {id: availableId(project, 'group'), label: 'Actuator group', members: []};
+}
+
+type GroupOutput =
+  | {deviceId: string; command: 'power'|'velocity'; factor: number}
+  | {deviceId: string; command: 'position'; negative: number; positive: number; holdOnStop: boolean};
+
+/** Resolves normalized group input into the native command and units for each output. */
+export function groupOutputs(project: Project, group: ActuatorGroup): GroupOutput[] {
+  const devices = new Map((project.robot.devices ?? []).map(device => [device.id, device]));
+  return group.members.flatMap<GroupOutput>(member => {
+    const device = devices.get(member.deviceId);
+    if (!device?.enabled) return [];
+    if ('position' in member) {
+      const {negative, positive} = member.position;
+      if (device.kind !== 'servo' || negative === null || positive === null) return [];
+      return [{deviceId:device.id, command:'position', negative, positive, holdOnStop:device.stopPosition === null}];
+    }
+    if (device.kind === 'servo') return [];
+    if (device.kind === 'motor' && device.mode === 'velocity') {
+      if (member.command !== 'velocity' || device.maxRpm === null) return [];
+      return [{deviceId:device.id, command:'velocity', factor:member.scale * device.maxRpm}];
+    }
+    if (member.command === 'velocity') return [];
+    return [{deviceId:device.id, command:'power', factor:member.scale * device.maxPower}];
+  });
+}
+
+export function expandDeviceAction(project: Project, action: DeviceStep): DeviceStep[] {
+  const group = project.robot.actuatorGroups?.find(group => group.id === action.deviceId);
+  if (!group) return [action];
+  const input = action.value ?? 0;
+  return groupOutputs(project, group).flatMap<DeviceStep>(member => {
+    if (action.command === 'stop') {
+      if (member.command === 'position' && member.holdOnStop) return [];
+      return [{type:'device', deviceId:member.deviceId, command:'stop'}];
+    }
+    let value: number;
+    if (member.command === 'position') {
+      const {negative, positive} = member;
+      const target = negative + (positive - negative) * ((input + 1) / 2);
+      if (input === -1) value = negative;
+      else if (input === 1) value = positive;
+      else value = Math.min(Math.max(negative, positive), Math.max(Math.min(negative, positive), target));
+    } else value = input * member.factor;
+    return [{type:'device', deviceId:member.deviceId, command:member.command, value}];
+  });
+}
+
+export function createDevice(project: Project, preset: DevicePreset): Device {
   const labels = {intake:'Intake', flywheel:'Flywheel', motor:'Motor', servo:'Servo', 'continuous-servo':'Continuous servo'};
-  const base = {id:`device-${index}`, label:labels[preset], hardwareName:'', enabled:false,
+  const base = {id:availableId(project, 'device'), label:labels[preset], hardwareName:'', enabled:false,
     mount:{...project.robot.geometry.poseOrigin, heading:0}, direction:1 as const};
   if (preset === 'servo') return {...base, kind:'servo', minPosition:0, maxPosition:1, stopPosition:null};
   if (preset === 'continuous-servo') return {...base, kind:'continuous-servo', maxPower:1};
@@ -19,7 +94,7 @@ export function createDevice(project: Project, preset: DevicePreset): Device {
     zeroPowerBehavior:preset === 'flywheel' ? 'FLOAT' : 'BRAKE', countsPerRevolution:null, maxRpm:null, velocityPidf:null};
 }
 
-export function defaultDeviceCommand(device: Device): DeviceStep {
+export function defaultDeviceCommand(device: ActionTarget): DeviceStep {
   if (device.kind === 'servo') return {type:'device', deviceId:device.id, command:'position', value:device.minPosition};
   return {type:'device', deviceId:device.id, command:device.kind === 'motor' && device.mode === 'velocity' ? 'velocity' : 'power', value:0};
 }
@@ -84,6 +159,35 @@ export function validateDevices(project: Project): Issue[] {
       }
     }
   }
+  for (const [index, group] of (project.robot.actuatorGroups ?? []).entries()) {
+    const path = `robot.actuatorGroups.${index}`;
+    if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(group.id) || ids.has(group.id))
+      add(`${path}.id`, 'Use a unique identifier across devices and actuator groups.');
+    ids.add(group.id);
+    if (!group.label.trim()) add(`${path}.label`, 'Enter a group label.');
+    if (!group.members.length) add(`${path}.members`, 'Choose at least one enabled device.');
+    const members = new Set<string>();
+    for (const [memberIndex, member] of group.members.entries()) {
+      const memberPath = `${path}.members.${memberIndex}`;
+      const device = devices.find(item => item.id === member.deviceId);
+      if (!device?.enabled) add(`${memberPath}.deviceId`, 'Choose an existing enabled device.');
+      if (members.has(member.deviceId)) add(`${memberPath}.deviceId`, 'Each member can appear only once in a group.');
+      if ('position' in member) {
+        if (device && device.kind !== 'servo') add(`${memberPath}.deviceId`, 'Position endpoints require a positional servo. Remove and re-add this member to use its current mode.');
+        if (device?.kind === 'servo') for (const key of ['negative', 'positive'] as const) {
+          const value = member.position[key];
+          if (value === null || value < device.minPosition || value > device.maxPosition)
+            add(`${memberPath}.position.${key}`, `Enter a position within the servo's range ${device.minPosition}–${device.maxPosition}.`);
+        }
+      } else {
+        if (Math.abs(member.scale) > 1) add(`${memberPath}.scale`, 'Enter a signed output scale from −1 to 1.');
+        if (device && defaultDeviceCommand(device).command !== (member.command ?? 'power'))
+          add(`${memberPath}.deviceId`, 'The device control mode has changed. Remove and re-add this member to configure its new mapping.');
+      }
+      members.add(member.deviceId);
+    }
+  }
+  const targets = actionTargets(project);
   const actions:{step:DeviceStep;path:string}[]=[];
   const markerIds=new Set<string>();
   for(const [index,step] of project.routine.steps.entries()){
@@ -98,7 +202,7 @@ export function validateDevices(project: Project): Issue[] {
     }
   }
   for (const {step,path} of actions) {
-    const device = devices.find(device => device.id === step.deviceId);
+    const device = targets.find(device => device.id === step.deviceId);
     if (!device) { add(`${path}.deviceId`, 'Choose an existing device; the referenced device was removed or is missing.'); continue; }
     if (!device.enabled) add(`${path}.deviceId`, `Enable and configure ${device.label} before using it in the route.`);
     if (step.command === 'stop') {

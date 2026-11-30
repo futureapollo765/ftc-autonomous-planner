@@ -137,3 +137,41 @@ test('Pages preserves malformed drafts and detects updates from another tab', as
   await expect(page.getByText(/Choose a project file smaller than 20 MB/)).toBeVisible();
   await expect(page.getByLabel('Project name')).toHaveValue('Keep this tab as a file');
 });
+
+test('edits individual move speeds, travel targets and waypoint waits in the published planner', async ({page}) => {
+  const project = pedroExampleProject();
+  project.routine = {start: {x: 0, y: 0, heading: 0}, steps: [
+    {type: 'line', x: 20, y: 0}, {type: 'line', x: 44, y: 0},
+  ]};
+  project.limits.maxWheelVel = 30;
+  await page.goto('./');
+  await page.getByLabel('Load project file').setInputFiles({
+    name: 'timing.ftcplan.json', mimeType: 'application/json', buffer: Buffer.from(serializeProject(project)),
+  });
+  const moves = page.locator('button.step').filter({hasText: 'Straight move'});
+  await moves.first().click();
+  await page.getByLabel('Travel setting').selectOption('speed');
+  await page.getByLabel('Move speed limit (in/s)').fill('10');
+  await page.getByLabel('Wait after arrival (s)').fill('1.5');
+  await moves.nth(1).click();
+  await page.getByLabel('Travel setting').selectOption('duration');
+  await page.getByLabel('Target travel time (s)', {exact:true}).fill('4');
+  await expect(page.getByRole('slider', { name: 'Playback timeline' })).toHaveAttribute('max', '7.5');
+  const saved = await download(page,'Save project');
+  const updated = parseProject(saved.toString());
+  expect(updated.routine.steps).toEqual([
+    {type:'line', x:20, y:0, timing:{mode:'speed', speed:10}},
+    {type:'wait', seconds:1.5},
+    {type:'line', x:44, y:0, timing:{mode:'duration', seconds:4}},
+  ]);
+  const zip = unzipSync(await download(page,'Export Java ↗'));
+  const expected = await exportBundle(updated);
+  for (const [file, content] of Object.entries(expected)) expect(strFromU8(zip[file])).toBe(content);
+  await moves.first().click();
+  await page.getByLabel('Wait after arrival (s)').fill('0');
+  await expect(page.getByRole('slider', {name:'Playback timeline'})).toHaveAttribute('max','6');
+  await page.getByLabel('Travel setting').selectOption('global');
+  const restored = parseProject((await download(page,'Save project')).toString());
+  expect(restored.routine.steps[0]).toEqual(project.routine.steps[0]);
+  expect(restored.routine.steps).toHaveLength(2);
+});

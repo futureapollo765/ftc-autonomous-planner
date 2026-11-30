@@ -1,6 +1,6 @@
 import { useContext, useState } from 'react'
 import type { Device, Project } from '../../../packages/project/index.ts'
-import { createDevice, validateDevices, type DevicePreset } from '../../../packages/project/devices.ts'
+import { createDevice, routeActionCount, validateDevices, type DevicePreset } from '../../../packages/project/devices.ts'
 import { displayAngle, displayDistance, storedAngle, storedDistance } from '../../../packages/geometry/index.ts'
 import { NumberInput, SelectInput, TextInput, Toggle } from './fields.tsx'
 import { CountBadge, IssueContext, SeverityIcon, humanize } from './issues.tsx'
@@ -98,8 +98,6 @@ export function DeviceInspector({ project, selectedId, onSelect, onChange, placi
     const item = draft.robot.devices?.find(item => item.id === device?.id)
     if (item) mutate(item)
   })
-  const usage = (id: string) => project.routine.steps.reduce((count, step) => count + (step.type === 'device' && step.deviceId === id ? 1 : 0)
-    + ('x' in step ? (step.markers ?? []).filter(marker => marker.deviceId === id).length : 0), 0)
   const deviceIssues = (i: number) => issues.filter(issue => issue.path.startsWith(`robot.devices.${i}.`))
   // What would block export if this device were enabled now.
   const readiness = (i: number) => {
@@ -109,7 +107,11 @@ export function DeviceInspector({ project, selectedId, onSelect, onChange, placi
     trial.robot.devices![i].enabled = true
     return validateDevices(trial).filter(issue => issue.path.startsWith(`robot.devices.${i}.`) && issue.severity === 'error')
   }
-  const references = device ? usage(device.id) : 0
+  const groupsUsingDevice = (project.robot.actuatorGroups ?? []).filter(group => group.members.some(member => member.deviceId === device?.id))
+  const actionCount = device ? routeActionCount(project, device.id) : 0
+  const references = actionCount + groupsUsingDevice.length
+  const usage = [actionCount > 0 && `${actionCount} route action${actionCount === 1 ? '' : 's'}`,
+    groupsUsingDevice.length > 0 && `${groupsUsingDevice.length} actuator group${groupsUsingDevice.length === 1 ? '' : 's'}`].filter(Boolean).join(' and ')
   const origin = project.robot.geometry.poseOrigin
   const todo = device ? readiness(index) : []
 
@@ -205,10 +207,10 @@ export function DeviceInspector({ project, selectedId, onSelect, onChange, placi
       <p className="muted robot-note">+x is forward; +y is left. Placement is a visual reference only and does not change actuator direction.</p>
 
       <div className="device-footer">
-        <span className="muted">{references ? `Used by ${references} route action${references === 1 ? '' : 's'}` : 'Not used in the route yet'}</span>
+        <span className="muted">{references ? `Used by ${usage}` : 'Not used in the route yet'}</span>
         {confirmRemove === device.id
           ? <span className="confirm-remove">
-              <span>{references ? `${references} action${references === 1 ? '' : 's'} will need a new device.` : 'Remove this mechanism?'}</span>
+              <span>{references ? `${groupsUsingDevice.length ? usage : `${actionCount} action${actionCount === 1 ? '' : 's'}`} will need a new device.` : 'Remove this mechanism?'}</span>
               <button type="button" className="button danger" onClick={() => {
                 onChange(draft => { draft.robot.devices = draft.robot.devices?.filter(item => item.id !== device.id) })
                 onSelect(devices.find(item => item.id !== device.id)?.id)

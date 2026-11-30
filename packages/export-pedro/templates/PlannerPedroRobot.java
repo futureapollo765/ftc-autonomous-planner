@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.ftcplan;
 
 import com.pedropathing.algorithm.Foresight;
 import com.pedropathing.algorithm.ForesightConfig;
+import com.pedropathing.config.ConfigVar;
 import com.pedropathing.controllers.Controller;
 import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.follower.Follower;
@@ -35,13 +36,13 @@ public final class PlannerPedroRobot implements AutoCloseable {
     private final PlannerHeadingControl headingControl;
     private final String calibrationStatus;
     private final double effectiveHeadingLinearBrake, effectiveHeadingQuadraticBrake;
-    private final double effectiveCoastKV, effectiveVelocityLimit;
+    private final double effectiveCoastKV;
 
     public PlannerPedroRobot(HardwareMap map, Pose start) {
         try {
             PlannedPedroConfig.validate();
             drive = createDrive(map, motors, () -> MAX_DRIVE_POWER,
-                    new PlannerDriveRamp(DRIVE_STARTUP_POWER_PER_SECOND));
+                    USE_STARTUP_POWER_RAMP ? new PlannerDriveRamp(DRIVE_STARTUP_POWER_PER_SECOND) : null);
             localizer = new PlannerPedroLocalizer(map, start);
             double sourceHeadingP = HEADING_P;
             ForesightConfig algorithmConfig = createAlgorithmConfig(sourceHeadingP);
@@ -60,13 +61,11 @@ public final class PlannerPedroRobot implements AutoCloseable {
             double selectedHeadingP = measuredCalibration == null ? sourceHeadingP
                     : measuredCalibration.value(ForesightCalibration.HEADING_P);
             headingControl = stabilizeHeading(algorithmConfig, selectedHeadingP);
-            applyAutonomousMotionPolicy(algorithmConfig);
             effectiveCoastKV = algorithmConfig.coast.get().calculate(1.0, 0.0);
-            effectiveVelocityLimit = algorithmConfig.maxVelocityConstraint.get();
             Vector2D headingBrake = algorithmConfig.headingBrakeCoefficients.get();
             effectiveHeadingLinearBrake = headingBrake.x();
             effectiveHeadingQuadraticBrake = headingBrake.y();
-            algorithm = new Foresight(algorithmConfig);
+            algorithm = new PlannerForesight(algorithmConfig, () -> MAX_DRIVE_POWER);
             drive.braking = algorithm::isBraking;
             follower = new Follower(localizer, drive, algorithm);
         } catch (RuntimeException | Error error) {
@@ -101,6 +100,7 @@ public final class PlannerPedroRobot implements AutoCloseable {
             c.maxAchievableStrafeVelocity.set(MAX_STRAFE_VELOCITY);
             c.naturalForwardDeceleration.set(FORWARD_DECELERATION);
             c.naturalStrafeDeceleration.set(STRAFE_DECELERATION);
+            c.maxPathSpeed.set(MAX_PATH_SPEED);
             c.maxVelocityConstraint.set(MAX_WHEEL_VEL);
             c.maxAccelerationConstraint.set(MAX_PROFILE_ACCEL);
             c.maxDecelerationConstraint.set(Math.min(-MIN_PROFILE_ACCEL,
@@ -112,14 +112,6 @@ public final class PlannerPedroRobot implements AutoCloseable {
             c.pathSkip.set(true);
             c.brakeAtEnd.set(true);
         });
-    }
-
-    static void applyAutonomousMotionPolicy(ForesightConfig config) {
-        // In Pedro 3.0.2 the finite acceleration constraint recomputes its target
-        // from MEASURED speed each tick. At rest it can stay below static friction
-        // forever. Use the accumulating drivetrain startup ramp instead, preserving
-        // native speed/deceleration/braking constraints and the selected tuning.
-        config.maxAccelerationConstraint.set(ForesightConfig.Constraint.NONE);
     }
 
     static PlannerHeadingControl stabilizeHeading(ForesightConfig config, double selectedHeadingP) {
@@ -144,10 +136,13 @@ public final class PlannerPedroRobot implements AutoCloseable {
     }
     boolean isBraking() { return algorithm.isBraking(); }
     double coastKV() { return effectiveCoastKV; }
-    double velocityLimit() { return effectiveVelocityLimit; }
-    double startupPowerBudget() { return drive.ramp.translationBudget(); }
+    ConfigVar<Double> routeSpeedConstraint() { return algorithm.config.maxVelocityConstraint; }
+    double velocityLimit() { return routeSpeedConstraint().get(); }
+    double accelerationLimit() { return algorithm.config.maxAccelerationConstraint.get(); }
+    double pathSpeedFraction() { return algorithm.config.maxPathSpeed.get(); }
+    boolean usesStartupPowerRamp() { return drive.ramp != null; }
+
     void beginPath() { drive.resetRamp(); }
-    double startupPowerRate() { return drive.ramp.powerPerSecond(); }
 
     double[] commandedWheelPowers() {
         double[] powers = new double[motors.length];
@@ -273,19 +268,20 @@ public final class PlannerPedroRobot implements AutoCloseable {
         @Override public void drive(DrivePowers powers, boolean manual) {
             double cap = limit.getAsDouble();
             DrivePowers bounded = limitedPowers(powers, cap);
+            if (ramp != null) bounded = applyBenchRamp(powers, bounded, cap);
+            requested = powers;
+            applied = bounded;
+            super.drive(bounded, manual);
+        }
+
+        private DrivePowers applyBenchRamp(DrivePowers request, DrivePowers bounded, double cap) {
             long now = System.nanoTime();
             // INIT/wait time cannot precharge the ramp. Long stalls cannot cause
             // a one-frame power jump; zero commands reset the startup envelope.
             double dt = lastDriveNanos == 0 ? 0.0
                     : Math.min(0.05, Math.max(0.0, (now - lastDriveNanos) * 1e-9));
-            if (ramp != null) bounded = ramp.apply(bounded, dt, cap, braking.getAsBoolean());
-            lastDriveNanos = bounded.forward() == 0.0 && bounded.strafe() == 0.0
-                    ? 0 : now;
-            // First nonzero request begins timing even though its first ramp output is zero.
-            if (powers.forward() != 0.0 || powers.strafe() != 0.0) lastDriveNanos = now;
-            requested = powers;
-            applied = bounded;
-            super.drive(bounded, manual);
+            lastDriveNanos = request.forward() == 0.0 && request.strafe() == 0.0 ? 0 : now;
+            return ramp.apply(bounded, dt, cap, braking.getAsBoolean());
         }
 
         void resetRamp() {

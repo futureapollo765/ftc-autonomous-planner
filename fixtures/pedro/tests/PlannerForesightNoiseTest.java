@@ -58,7 +58,7 @@ public class PlannerForesightNoiseTest {
 
     private static final class CapturingMecanum extends Mecanum {
         final boolean actualEnvelope;
-        final double cap;
+        double cap;
         final PlannerDriveRamp ramp;
         double commandDeltaTime = DT;
         java.util.function.BooleanSupplier braking = () -> false;
@@ -130,7 +130,7 @@ public class PlannerForesightNoiseTest {
                 Follower follower = new Follower(localizer, drive,
                         new Foresight(PlannerPedroRobot.createAlgorithmConfig()));
                 try {
-                    follower.follow(PlannedPedroRoute.paths()[0]);
+                    follower.follow(PlannedPedroRoute.paths(((Foresight) follower.algorithm()).config.maxVelocityConstraint)[0]);
                     boolean positive = false, negative = false;
                     for (int tick = 0; tick < 8; tick++) {
                         double noise = (tick % 2 == 0 ? 1 : -1) * magnitude;
@@ -159,7 +159,7 @@ public class PlannerForesightNoiseTest {
                 SimulatedLocalizer localizer = new SimulatedLocalizer();
                 Follower follower = guardedFollower(localizer, drive);
                 try {
-                    follower.follow(PlannedPedroRoute.paths()[0]);
+                    follower.follow(PlannedPedroRoute.paths(((Foresight) follower.algorithm()).config.maxVelocityConstraint)[0]);
                     double minForward = Double.POSITIVE_INFINITY, maxTurn = 0;
                     for (int tick = 0; tick < 8; tick++) {
                         double noise = (tick % 2 == 0 ? 1 : -1) * magnitude;
@@ -253,7 +253,7 @@ public class PlannerForesightNoiseTest {
                         Foresight algorithm = new Foresight(config);
                         Follower follower = new Follower(localizer, drive, algorithm);
                         try {
-                            follower.follow(PlannedPedroRoute.paths()[0]);
+                            follower.follow(PlannedPedroRoute.paths(((Foresight) follower.algorithm()).config.maxVelocityConstraint)[0]);
                             double firstForward = 0, maximumForward = 0, firstVelocity = 0;
                             for (int tick = 0; tick < 100; tick++) {
                                 double noise = (tick % 2 == 0 ? 1 : -1) * magnitude;
@@ -306,32 +306,36 @@ public class PlannerForesightNoiseTest {
                     for (boolean noisyOmega : new boolean[] {false, true}) {
                         if (magnitude == 0 && noisyOmega) continue;
                         Motors motors = new Motors();
-                        PlannerDriveRamp ramp = new PlannerDriveRamp(1.0);
-                        CapturingMecanum drive = new CapturingMecanum(motors, true, cap, ramp);
+                        CapturingMecanum drive = new CapturingMecanum(motors, true, cap);
                         SimulatedLocalizer localizer = new SimulatedLocalizer();
                         ForesightConfig config = PlannerPedroRobot.createAlgorithmConfig();
                         PlannerPedroRobot.stabilizeHeading(config, RAW_HEADING_P);
-                        PlannerPedroRobot.applyAutonomousMotionPolicy(config);
-                        Foresight algorithm = new Foresight(config);
+                        Foresight algorithm = new PlannerForesight(config, () -> drive.cap);
                         drive.braking = algorithm::isBraking;
                         Follower follower = new Follower(localizer, drive, algorithm);
                         try {
-                            follower.follow(PlannedPedroRoute.paths()[0]);
+                            follower.follow(PlannedPedroRoute.paths(((Foresight) follower.algorithm()).config.maxVelocityConstraint)[0]);
+                            for (SimulatedMotor motor : motors.simulated.values()) assertEquals(0, motor.power, 0);
                             double firstForward = 0, previousForward = -1;
                             for (int tick = 0; tick < 100; tick++) {
                                 double noise = (tick % 2 == 0 ? 1 : -1) * magnitude;
                                 localizer.observe(displacement, noise, 0, noisyOmega);
-                                drive.commandDeltaTime = tick == 0 ? 0 : DT;
                                 follower.update(DT);
-                                if (tick == 0) firstForward = drive.capped.forward();
-                                assertEquals("Real path target is no longer pinned to measured speed + a*dt",
-                                        30, algorithm.targetVelocity(), 1e-12);
+                                if (tick == 0) {
+                                    firstForward = drive.capped.forward();
+                                    assertEquals("First target starts at the drawn acceleration times loop duration",
+                                            .5, algorithm.targetVelocity(), 1e-12);
+                                }
+                                assertTrue(algorithm.targetVelocity() > 0);
+                                assertTrue(algorithm.targetVelocity() <= 30 + 1e-12);
                                 assertTrue("Heading correction remains bounded", Math.abs(drive.raw.turn()) <= .15);
                                 for (SimulatedMotor motor : motors.simulated.values()) {
                                     assertTrue(Double.isFinite(motor.power));
                                     assertTrue(Math.abs(motor.power) <= cap + 1e-12);
                                 }
                                 if (magnitude == 0) {
+                                    assertEquals("Target velocity accumulates by the configured in/s² limit",
+                                            Math.min(30, (tick + 1) * 25 * DT), algorithm.targetVelocity(), 1e-10);
                                     assertTrue("Stationary startup command must accumulate over time",
                                             drive.capped.forward() + 1e-12 >= previousForward);
                                     previousForward = drive.capped.forward();
@@ -340,14 +344,13 @@ public class PlannerForesightNoiseTest {
                                         && (tick == 0 || tick == 9 || tick == 49 || tick == 99)) {
                                     System.out.printf(Locale.ROOT,
                                             "corrected frame=%d cap=%.2f targetV=%.12f requested=(%.12f,%.12f,%.12f) "
-                                                    + "applied=(%.12f,%.12f,%.12f) budget=%.12f wheels=%s%n",
+                                                    + "applied=(%.12f,%.12f,%.12f) wheels=%s%n",
                                             tick, cap, algorithm.targetVelocity(), drive.raw.forward(),
                                             drive.raw.strafe(), drive.raw.turn(), drive.capped.forward(),
-                                            drive.capped.strafe(), drive.capped.turn(), ramp.translationBudget(),
-                                            wheelString(motors));
+                                            drive.capped.strafe(), drive.capped.turn(), wheelString(motors));
                                 }
                             }
-                            assertEquals("INIT/wait time cannot precharge startup output", 0, firstForward, 0);
+                            assertTrue("No manual push is needed to begin accumulating commanded speed", firstForward > 0);
                             assertTrue("Demand grows despite exactly zero measured forward speed",
                                     drive.capped.forward() > (cap < 1 ? .16 : .70));
                             if (magnitude == 0) {
@@ -370,23 +373,22 @@ public class PlannerForesightNoiseTest {
         }
     }
 
-    @Test public void autonomousStartupPolicyPreservesVelocityDecelerationAndTuning() {
+    @Test public void plannerForesightPreservesFiniteRouteAccelerationAndSelectedTuning() {
         ForesightConfig config = PlannerPedroRobot.createAlgorithmConfig();
         Object coast = config.coast.get(), brake = config.brake.get();
         Object heading = config.headingFeedback.get();
         double velocity = config.maxVelocityConstraint.get();
         double deceleration = config.maxDecelerationConstraint.get();
         double positionTolerance = config.translationalConstraint.get();
-        PlannerPedroRobot.applyAutonomousMotionPolicy(config);
-        assertEquals(ForesightConfig.Constraint.NONE, config.maxAccelerationConstraint.get(), 0);
+        PlannerForesight algorithm = new PlannerForesight(config, () -> 1);
+        assertSame(config, algorithm.config);
+        assertEquals(25, config.maxAccelerationConstraint.get(), 0);
         assertEquals(velocity, config.maxVelocityConstraint.get(), 0);
         assertEquals(deceleration, config.maxDecelerationConstraint.get(), 0);
         assertEquals(positionTolerance, config.translationalConstraint.get(), 0);
         assertSame(coast, config.coast.get());
         assertSame(brake, config.brake.get());
         assertSame(heading, config.headingFeedback.get());
-        assertEquals("Raw factory remains a faithful source-tuning representation", 25,
-                PlannerPedroRobot.createAlgorithmConfig().maxAccelerationConstraint.get(), 0);
     }
 
     @Test public void tangentialSpeedDiagnosticIsSafeBeforeFirstCalculationAndUsesLiveVelocityAfterward() {
@@ -395,13 +397,12 @@ public class PlannerForesightNoiseTest {
         SimulatedLocalizer localizer = new SimulatedLocalizer();
         ForesightConfig config = PlannerPedroRobot.createAlgorithmConfig();
         PlannerPedroRobot.stabilizeHeading(config, RAW_HEADING_P);
-        PlannerPedroRobot.applyAutonomousMotionPolicy(config);
-        Foresight algorithm = new Foresight(config);
+        Foresight algorithm = new PlannerForesight(config, () -> drive.cap);
         Follower follower = new Follower(localizer, drive, algorithm);
         try {
             assertNull("A fresh Foresight has not selected a tangent", algorithm.closestTangent());
             assertEquals(0, PlannerPedroRobot.measuredTangentialSpeed(algorithm, follower), 0);
-            follower.follow(PlannedPedroRoute.paths()[0]);
+            follower.follow(PlannedPedroRoute.paths(((Foresight) follower.algorithm()).config.maxVelocityConstraint)[0]);
             assertEquals(0, PlannerPedroRobot.measuredTangentialSpeed(algorithm, follower), 0);
             localizer.observe(0, 0, 5, false);
             follower.update(DT);
@@ -433,6 +434,143 @@ public class PlannerForesightNoiseTest {
         } finally { drive.stopOwned(); }
     }
 
+    @Test public void realFollowerRespectsDrawnSpeedAccelerationAndNormalizedPathSpeed() {
+        double achievable = PlannedPedroConfig.MAX_FORWARD_VELOCITY;
+        for (double[] limits : new double[][] {{8, 1, 4, 8}, {30, .25, 25, achievable * .25}}) {
+            Motors motors = new Motors();
+            CapturingMecanum drive = new CapturingMecanum(motors, true, 1);
+            SimulatedLocalizer localizer = new SimulatedLocalizer();
+            ForesightConfig config = runtimeConfig();
+            config.maxVelocityConstraint.set(limits[0]);
+            config.maxPathSpeed.set(limits[1]);
+            config.maxAccelerationConstraint.set(limits[2]);
+            PlannerForesight algorithm = new PlannerForesight(config, () -> drive.cap);
+            Follower follower = new Follower(localizer, drive, algorithm);
+            try {
+                follower.follow(straightPath(1000));
+                for (int tick = 0; tick < 100; tick++) {
+                    localizer.observe(0, 0, 0, false);
+                    follower.update(DT);
+                    double expectedVelocity = Math.min(limits[3], (tick + 1) * DT * limits[2]);
+                    assertEquals(expectedVelocity, algorithm.targetVelocity(), 1e-9);
+                    double expectedPower = expectedVelocity * PlannedPedroConfig.COAST_FEEDFORWARD;
+                    for (SimulatedMotor motor : motors.simulated.values()) {
+                        assertEquals("Path speed and acceleration reach actual SDK motor commands",
+                                expectedPower, motor.power, 1e-9);
+                    }
+                }
+            } finally { stop(follower, drive, motors); }
+        }
+    }
+
+    @Test public void accumulatedPathTargetUsesBoundedElapsedTimeAndReseedsAfterStop() {
+        Motors motors = new Motors();
+        CapturingMecanum drive = new CapturingMecanum(motors, true, 1);
+        SimulatedLocalizer localizer = new SimulatedLocalizer();
+        PlannerForesight algorithm = new PlannerForesight(runtimeConfig(), () -> drive.cap);
+        Follower follower = new Follower(localizer, drive, algorithm);
+        try {
+            follower.follow(straightPath(1000));
+            localizer.observe(0, 0, 5, false);
+            follower.update(.02);
+            assertEquals("First coast target starts from measured speed", 5.5, algorithm.targetVelocity(), 1e-12);
+            localizer.observe(0, 0, 0, false);
+            follower.update(.03);
+            assertEquals("Later targets accumulate despite stationary sensors", 6.25, algorithm.targetVelocity(), 1e-12);
+            follower.update(.2);
+            assertEquals("A long update only contributes 50ms of acceleration", 7.5, algorithm.targetVelocity(), 1e-12);
+            stop(follower, drive, motors);
+            follower.follow(straightPath(1000));
+            follower.update(DT);
+            assertEquals("STOP/restart cannot retain a previous speed target", .5, algorithm.targetVelocity(), 1e-12);
+        } finally { stop(follower, drive, motors); }
+    }
+
+    @Test public void liveWheelCapDropsImmediatelyAndZeroCapResetsStartupReference() {
+        Motors motors = new Motors();
+        CapturingMecanum drive = new CapturingMecanum(motors, true, 1);
+        SimulatedLocalizer localizer = new SimulatedLocalizer();
+        PlannerForesight algorithm = new PlannerForesight(runtimeConfig(), () -> drive.cap);
+        Follower follower = new Follower(localizer, drive, algorithm);
+        try {
+            follower.follow(straightPath(1000));
+            for (int tick = 0; tick < 20; tick++) follower.update(DT);
+            assertEquals(10, algorithm.targetVelocity(), 1e-12);
+            drive.cap = .1;
+            follower.update(DT);
+            for (SimulatedMotor motor : motors.simulated.values()) assertEquals(.1, motor.power, 1e-12);
+            drive.cap = 0;
+            for (int tick = 0; tick < 20; tick++) {
+                follower.update(DT);
+                for (SimulatedMotor motor : motors.simulated.values()) assertEquals(0, motor.power, 0);
+            }
+            drive.cap = 1;
+            follower.update(DT);
+            assertEquals("A disabled output cannot precharge the accumulated target", .5, algorithm.targetVelocity(), 1e-12);
+            for (SimulatedMotor motor : motors.simulated.values()) {
+                assertEquals(.5 * PlannedPedroConfig.COAST_FEEDFORWARD, motor.power, 1e-12);
+            }
+        } finally { stop(follower, drive, motors); }
+    }
+
+    @Test public void nativeBrakingEndsThePreviousCoastAccelerationReference() {
+        Motors motors = new Motors();
+        CapturingMecanum drive = new CapturingMecanum(motors, true, 1);
+        SimulatedLocalizer localizer = new SimulatedLocalizer();
+        PlannerForesight algorithm = new PlannerForesight(runtimeConfig(), () -> drive.cap);
+        Follower follower = new Follower(localizer, drive, algorithm);
+        try {
+            follower.follow(straightPath(40));
+            for (int tick = 0; tick < 20; tick++) follower.update(DT);
+            assertEquals(10, algorithm.targetVelocity(), 1e-12);
+            // Sensor replay deliberately moves to a braking condition, then back to a fresh coast.
+            localizer.observe(36, 0, 40, false);
+            follower.update(DT);
+            assertTrue("Exercise the real Foresight braking branch", algorithm.isBraking());
+            localizer.observe(0, 0, 0, false);
+            follower.update(DT);
+            assertFalse(algorithm.isBraking());
+            assertEquals("The first coast after braking starts from actual stopped motion",
+                    .5, algorithm.targetVelocity(), 1e-12);
+        } finally { stop(follower, drive, motors); }
+    }
+
+    @Test public void longAllowedFastPathReachesUnityAtAllFourMotorEndpointsWithoutBenchRamp() {
+        Motors motors = new Motors();
+        CapturingMecanum drive = new CapturingMecanum(motors, true, 1);
+        SimulatedLocalizer localizer = new SimulatedLocalizer();
+        ForesightConfig config = runtimeConfig();
+        config.maxVelocityConstraint.set(60.0);
+        PlannerForesight algorithm = new PlannerForesight(config, () -> drive.cap);
+        Follower follower = new Follower(localizer, drive, algorithm);
+        try {
+            for (SimulatedMotor motor : motors.simulated.values()) assertEquals(0, motor.power, 0);
+            follower.follow(straightPath(1000)); // Synthetic long path tests available authority, not field clearance.
+            for (int tick = 0; tick < 100; tick++) {
+                follower.update(DT);
+                for (SimulatedMotor motor : motors.simulated.values()) {
+                    assertTrue(Double.isFinite(motor.power));
+                    assertTrue(motor.power >= 0 && motor.power <= 1);
+                }
+            }
+            assertEquals(PlannedPedroConfig.MAX_FORWARD_VELOCITY, algorithm.targetVelocity(), 1e-9);
+            for (SimulatedMotor motor : motors.simulated.values()) assertEquals(1, motor.power, 1e-12);
+            stop(follower, drive, motors);
+            for (SimulatedMotor motor : motors.simulated.values()) assertEquals(0, motor.power, 0);
+        } finally { stop(follower, drive, motors); }
+    }
+
+    private static ForesightConfig runtimeConfig() {
+        ForesightConfig config = PlannerPedroRobot.createAlgorithmConfig();
+        PlannerPedroRobot.stabilizeHeading(config, RAW_HEADING_P);
+        return config;
+    }
+
+    private static Path straightPath(double distance) {
+        return new AtomicPath(new Line(Vector2D.cartesian(0, 0),
+                Vector2D.cartesian(0, distance))).constant(Math.PI / 2);
+    }
+
     private static String wheelString(Motors motors) {
         StringBuilder result = new StringBuilder("[");
         for (SimulatedMotor motor : motors.simulated.values()) {
@@ -445,8 +583,7 @@ public class PlannerForesightNoiseTest {
     private static Follower guardedFollower(SimulatedLocalizer localizer, CapturingMecanum drive) {
         ForesightConfig config = PlannerPedroRobot.createAlgorithmConfig();
         PlannerPedroRobot.stabilizeHeading(config, RAW_HEADING_P);
-        PlannerPedroRobot.applyAutonomousMotionPolicy(config);
-        return new Follower(localizer, drive, new Foresight(config));
+        return new Follower(localizer, drive, new PlannerForesight(config, () -> drive.cap));
     }
 
     private static void assertWheelBounds(Motors motors) {

@@ -59,7 +59,7 @@ public final class PlannedPedroAuto extends LinearOpMode {
                 headingLinearBrake = robot.headingLinearBrake();
                 headingQuadraticBrake = robot.headingQuadraticBrake();
                 devices = new PlannedDevices(hardwareMap);
-                paths = PlannedPedroRoute.paths();
+                paths = PlannedPedroRoute.paths(/* route speed constraint */);
                 kinds = PlannedPedroRoute.kinds();
                 values = PlannedPedroRoute.values();
                 deviceIds = PlannedPedroRoute.deviceIds();
@@ -317,15 +317,15 @@ public final class PlannedPedroAuto extends LinearOpMode {
                     robot.targetSpeed(), robot.measuredTangentialSpeed());
             telemetry.addData("Route speed limit in/s / selected coast kV", "%.3f / %.6f",
                     robot.velocityLimit(), robot.coastKV());
-            telemetry.addData("Startup translation budget / power per second", "%.3f / %.3f",
-                    robot.startupPowerBudget(), robot.startupPowerRate());
-            telemetry.addData("Native measured-speed acceleration gate", "Disabled; elapsed-time startup ramp");
+            telemetry.addData("Path speed fraction / acceleration in/s²", "%.2f / %.2f",
+                    robot.pathSpeedFraction(), robot.accelerationLimit());
+            telemetry.addData("Extra bench power ramp", robot.usesStartupPowerRamp());
             telemetry.addData("Braking", robot.isBraking());
             DrivePowers requested = robot.requestedDrivePowers();
             DrivePowers applied = robot.appliedDrivePowers();
             telemetry.addData("Requested forward / left / CCW", "%.4f / %.4f / %.4f",
                     requested.forward(), requested.strafe(), requested.turn());
-            telemetry.addData("Applied after ramp/cap forward / left / CCW", "%.4f / %.4f / %.4f",
+            telemetry.addData("Applied forward / left / CCW", "%.4f / %.4f / %.4f",
                     applied.forward(), applied.strafe(), applied.turn());
             double[] wheelPowers = robot.commandedWheelPowers();
             String[] positions = {"Front left", "Front right", "Back left", "Back right"};

@@ -144,3 +144,22 @@ test('web preview bounds oversized imports and rejects nonfinite or unrepresenta
   project.routine.steps = [{ type: 'line', x: Infinity, y: 0 }];
   assert.throws(() => compileBrowserMotion(project), /finite/);
 });
+
+test('web playback applies per-move limits to travel and marker times and keeps a distinct dwell', () => {
+  for (const project of [withIntake(exampleProject()), withIntake(pedroExampleProject())]) {
+    project.limits.maxWheelVel = 20;
+    project.routine = {start: {x: 0, y: 0, heading: 0}, steps: [
+      { type: 'line', x: 12, y: 0, timing: {mode: 'speed', speed: 4} },
+      { type: 'line', x: 32, y: 0, timing: {mode: 'duration', seconds: 8},
+        markers: [{id: 'collect', deviceId: project.robot.devices![0].id, command: 'power', value: .5, progress: .5}] },
+      { type: 'wait', seconds: 2.5 },
+      { type: 'line', x: 52, y: 0, timing: {mode: 'duration', seconds: .25} },
+    ]};
+    const preview = compileBrowserMotion(project);
+    near(preview.deviceEvents![0].time, 7);
+    near(preview.duration, 14.5);
+    assert.deepEqual(preview.phases.map(({type, startTime, endTime}) => [type, startTime, endTime]), [
+      ['trajectory', 0, 11], ['wait', 11, 13.5], ['trajectory', 13.5, 14.5],
+    ]);
+  }
+});

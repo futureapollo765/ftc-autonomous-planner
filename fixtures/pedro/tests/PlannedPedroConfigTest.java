@@ -42,6 +42,16 @@ public class PlannedPedroConfigTest {
         }
     }
 
+    @Test public void normalizedPathSpeedCannotExceedUnityOrUseNonfiniteValues() {
+        for (double invalid : new double[] {0, -.01, 1.01, Double.NaN,
+                Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
+            PlannedPedroConfig.MAX_PATH_SPEED = invalid;
+            assertThrows(IllegalArgumentException.class, PlannedPedroConfig::validate);
+        }
+        PlannedPedroConfig.MAX_PATH_SPEED = .4;
+        PlannedPedroConfig.validate();
+    }
+
     @Test public void syntheticProjectExportsItsSensorNamesScalesAndSignedOffsets() {
         assertNotNull(PlannedPedroConfig.class.getAnnotation(Config.class));
         assertArrayEquals(new String[] {"frontLeft", "frontRight", "backLeft", "backRight"}, PlannedPedroConfig.MOTOR_NAMES);
@@ -56,7 +66,9 @@ public class PlannedPedroConfigTest {
         assertArrayEquals(new double[] {0, 1}, PlannedPedroConfig.POD_SIN, 0);
         assertArrayEquals(new double[] {-2, 5}, PlannedPedroConfig.POD_OFFSETS, 0);
         assertEquals(.022, PlannedPedroConfig.IN_PER_TICK, 1e-12);
-        assertEquals(.20, PlannedPedroConfig.MAX_DRIVE_POWER, 0);
+        assertEquals(1.0, PlannedPedroConfig.MAX_DRIVE_POWER, 0);
+        assertEquals(1.0, PlannedPedroConfig.MAX_PATH_SPEED, 0);
+        assertFalse(PlannedPedroConfig.USE_STARTUP_POWER_RAMP);
         PlannedPedroConfig.validate();
     }
 

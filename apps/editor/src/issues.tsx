@@ -102,6 +102,11 @@ export function describeIssue(issue: Issue, project: Project): DescribedIssue {
     }
     return { ...base, area: 'Localization', location: 'Odometry wheels', target: target({ tab: 'robot', section: 'localization' }) }
   }
+  if (root === 'robot' && group === 'actuatorGroups') {
+    const actuator = project.robot.actuatorGroups?.[Number(a)]
+    return { ...base, area: 'Mechanisms', location: actuator?.label || 'Actuator group', setting: humanize(rest.at(-1) ?? b ?? 'members'),
+      target: target({ tab: 'robot', section: 'hardware' }) }
+  }
   if (root === 'robot' && group === 'devices' && a !== undefined) {
     const index = Number(a)
     const device = project.robot.devices?.[index]

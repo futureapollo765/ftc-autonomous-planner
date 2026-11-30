@@ -12,6 +12,13 @@ Line steps specify an absolute endpoint and hold robot heading. The resolver com
 
 Pedro `bezier` steps store absolute `x`, `y`, `control1: {x,y}`, `control2: {x,y}` and `headingMode` (`constant`, `linear`, or `tangent`). The previous endpoint supplies the start. Linear mode requires `endHeading` and takes the shortest rotation; use explicit turns for full revolutions. Tangent mode follows the curve's travel direction. Moving an endpoint carries its attached handles. Smooth join aligns the outgoing handle with the incoming travel tangent. Road Runner rejects these explicit cubic steps. See [Pedro compatibility](pedro.md) for continuity and timing limits.
 
+A line, spline or Bézier may include `timing: {"mode":"speed","speed":12}` in
+inches per second or `timing: {"mode":"duration","seconds":3}`. Omission inherits
+the global speed. Travel duration uses the selected backend's path geometry.
+A separate `{"type":"wait","seconds":1.5}` holds at the previous endpoint.
+Device action steps and markers can address a stable actuator group ID in the
+same `deviceId` field as an individual device. [Actuator groups](devices.md#actuator-groups)
+
 ## Custom devices
 
 Optional `robot.devices` is an array of mechanism definitions; absence preserves legacy projects. Every definition has a stable `id`, display `label`, `hardwareName`, `enabled`, `direction` (`1` or `-1`), and `mount: {x,y,heading}`. Mount coordinates are stored relative to chassis center in inches and radians, like wheel positions. The inspector displays offsets relative to the pose origin. Mounts are visual references, not actuator kinematics or odometry inputs.
@@ -69,8 +76,8 @@ and port. A passive encoder can occupy a channel whose motor power socket is emp
 `forwardSecondaryP` and `strafeSecondaryP` cover absolute errors below 2.5 inches.
 Brake fits retain signed double values through editing, JSON and Java export.
 When loading older measured projects, enter and review the missing secondary gains.
-The optional `pedroRuntime` object stores the independent live wheel cap, heading
-gain limit, deadband in degrees, maximum heading feedback, startup power per
+The optional `pedroRuntime` object stores the independent live wheel cap, normalized path speed fraction, heading
+gain limit, deadband in degrees, maximum heading feedback, optional bench ramp switch and startup power per
 second, the saved-profile flags and an optional `savedProfileId`. The default
 ID is `ftcplan`. An explicit ID is 1–48 characters, starts with a lowercase
 ASCII letter and may also contain digits and hyphens. It selects the calibration

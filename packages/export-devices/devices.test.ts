@@ -21,6 +21,16 @@ export function deviceTestProject(): Project {
     {...common,id:'feeder',label:'Feeder',hardwareName:'feederServo',kind:'continuous-servo',maxPower:0.6},
     {...common,...motor,id:'disabled',label:'Unused',hardwareName:'missingDisabled',enabled:false},
   ];
+  project.robot.actuatorGroups = [{
+    id:'pair', label:'Test pair', members:[{deviceId:'intake', scale:1}, {deviceId:'feeder', scale:-.5}],
+  }, {
+    id:'mixed', label:'Linked outputs', members:[
+      {deviceId:'flywheel', command:'velocity', scale:-.5},
+      {deviceId:'claw', position:{negative:.8,positive:.2}},
+      {deviceId:'hold', position:{negative:.3,positive:.7}},
+      {deviceId:'feeder', scale:.5},
+    ],
+  }];
   return project;
 }
 
@@ -50,7 +60,7 @@ public class DevicesHarness {
   public void setVelocityPIDFCoefficients(double p,double i,double d,double f){pidf=new double[]{p,i,d,f};}
  }
  static class PosServo implements Servo {double position=.45;int writes;Direction direction;public void setDirection(Direction value){direction=value;}public void setPosition(double value){position=value;writes++;}}
- static class ContinuousServo implements CRServo {double power=.33;Direction direction;public void setDirection(Direction value){direction=value;}public void setPower(double value){power=value;}}
+ static class ContinuousServo implements CRServo {double power=.33;Direction direction;boolean failDrive;public void setDirection(Direction value){direction=value;}public void setPower(double value){if(failDrive && value!=0)throw new IllegalStateException("Disconnected");power=value;}}
  static HardwareMap map(){HardwareMap m=new HardwareMap();for(String name:new String[]{"frontLeft","frontRight","backLeft","backRight","intakeMotor","flywheelMotor","parallel","perpendicular"})m.devices.put(name,new Motor());m.devices.put("imu",new IMU(){});m.devices.put("clawServo",new PosServo());m.devices.put("holdServo",new PosServo());m.devices.put("feederServo",new ContinuousServo());return m;}
  static Motor motor(HardwareMap m,String name){return (Motor)m.devices.get(name);}
  static PosServo servo(HardwareMap m,String name){return (PosServo)m.devices.get(name);}
@@ -71,7 +81,22 @@ public class DevicesHarness {
   yes(motor(m,"intakeMotor").mode==DcMotor.RunMode.RUN_WITHOUT_ENCODER);near(motor(m,"flywheelMotor").pidf[3],3);
   yes(servo(m,"clawServo").writes==0);yes(servo(m,"holdServo").writes==0);
   rejected(()->d.apply("intake","power",.4));near(motor(m,"intakeMotor").power,0);
-  d.start();d.apply("intake","power",-.3);d.apply("flywheel","velocity",3000);d.apply("claw","position",.8);d.apply("hold","position",.72);d.apply("feeder","power",-.5);
+  rejected(()->d.apply("pair","power",1));d.start();
+  d.apply("pair","power",.5);near(motor(m,"intakeMotor").power,.35);near(((ContinuousServo)m.devices.get("feederServo")).power,-.15);
+  d.apply("intake","power",-.1);near(((ContinuousServo)m.devices.get("feederServo")).power,-.15);
+  d.apply("pair","stop",0);near(motor(m,"intakeMotor").power,0);near(((ContinuousServo)m.devices.get("feederServo")).power,0);
+  invalid("pair","power",1.1);invalid("pair","position",.3);
+  d.apply("mixed","power",1);near(motor(m,"flywheelMotor").velocity,-1400);near(servo(m,"clawServo").position,.2);near(servo(m,"holdServo").position,.7);
+  d.apply("mixed","power",-.5);near(motor(m,"flywheelMotor").velocity,700);near(servo(m,"clawServo").position,.65);
+  d.apply("mixed","power",0);near(servo(m,"clawServo").position,.5);near(servo(m,"holdServo").position,.5);
+  d.apply("hold","position",.6);int holdWrites=servo(m,"holdServo").writes;d.apply("mixed","stop",0);
+  near(motor(m,"flywheelMotor").velocity,0);near(servo(m,"clawServo").position,.2);near(servo(m,"holdServo").position,.6);yes(servo(m,"holdServo").writes==holdWrites);
+  HardwareMap failedGroup=map();PlannedDevices grouped=new PlannedDevices(failedGroup);grouped.start();
+  ((ContinuousServo)failedGroup.devices.get("feederServo")).failDrive=true;
+  rejected(()->grouped.apply("mixed","power",1));near(motor(failedGroup,"flywheelMotor").velocity,0);
+  near(servo(failedGroup,"clawServo").position,.2);near(servo(failedGroup,"holdServo").position,.7);
+  rejected(()->grouped.apply("intake","power",.1));
+  d.apply("intake","power",-.3);d.apply("flywheel","velocity",3000);d.apply("claw","position",.8);d.apply("hold","position",.72);d.apply("feeder","power",-.5);
   near(motor(m,"intakeMotor").power,-.3);near(motor(m,"flywheelMotor").velocity,1400);near(servo(m,"clawServo").position,.8);near(((ContinuousServo)m.devices.get("feederServo")).power,-.5);
   invalid("intake","power",.8);invalid("flywheel","velocity",6001);invalid("claw","position",1);
   invalid("feeder","power",-.7);invalid("flywheel","power",.4);invalid("intake","power",Double.NaN);invalid("disabled","power",.1);invalid("hold","stop",0);

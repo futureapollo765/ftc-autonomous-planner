@@ -144,6 +144,7 @@ public class PlannerPedroAlgorithmConfigTest {
     }
 
     @Test public void savedMeasuredOverlayWinsOverSourceSettingsWithoutChangingRouteConstraints() {
+        MAX_PATH_SPEED = .6;
         MAX_WHEEL_VEL = 19;
         MAX_PROFILE_ACCEL = 11;
         MIN_PROFILE_ACCEL = -9;
@@ -163,6 +164,7 @@ public class PlannerPedroAlgorithmConfigTest {
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", measured);
         assertSame(base, overlay.applyTo(base));
         assertMeasuredControllers(base, measured);
+        assertEquals(.6, base.maxPathSpeed.get(), 0);
         assertEquals(19, base.maxVelocityConstraint.get(), 0);
         assertEquals(11, base.maxAccelerationConstraint.get(), 0);
         assertEquals(9, base.maxDecelerationConstraint.get(), 0);

@@ -97,13 +97,13 @@ const pedroCalibration = z.object({
 })
 
 const pedroRuntime = z.object({
-  maxDrivePower: finite, headingKpLimit: finite, headingDeadbandDegrees: finite,
+  maxDrivePower: finite, maxPathSpeed: finite, useStartupPowerRamp: z.boolean(), headingKpLimit: finite, headingDeadbandDegrees: finite,
   maxHeadingFeedback: finite, driveStartupPowerPerSecond: finite,
   useSavedCalibration: z.boolean(), requireSavedCalibration: z.boolean(), savedProfileId: z.string(),
 }).strict()
 
 export const DEFAULT_PEDRO_RUNTIME: z.infer<typeof pedroRuntime> = {
-  maxDrivePower: 0.2, headingKpLimit: 1.5, headingDeadbandDegrees: 0.25,
+  maxDrivePower: 1, maxPathSpeed: 1, useStartupPowerRamp: false, headingKpLimit: 1.5, headingDeadbandDegrees: 0.25,
   maxHeadingFeedback: 0.15, driveStartupPowerPerSecond: 1,
   useSavedCalibration: true, requireSavedCalibration: false, savedProfileId: 'ftcplan',
 }
@@ -122,18 +122,32 @@ const device = z.discriminatedUnion('kind', [
   z.object({...deviceBase, kind: z.literal('servo'), minPosition: finite, maxPosition: finite, stopPosition: finite.nullable()}).strict(),
   z.object({...deviceBase, kind: z.literal('continuous-servo'), maxPower: finite}).strict(),
 ])
+const actuatorGroup = z.object({
+  id: z.string(), label: z.string(),
+  members: z.array(z.union([
+    z.object({deviceId: z.string(), scale: finite, command: z.literal('velocity').optional()}).strict(),
+    z.object({deviceId: z.string(), position: z.object({negative: finite.nullable(), positive: finite.nullable()}).strict()}).strict(),
+  ])),
+}).strict()
+
 const deviceStep = z.object({type: z.literal('device'), deviceId: z.string(),
   command: z.enum(['power', 'velocity', 'position', 'stop']), value: finite.optional(),
 }).strict()
 const pathMarker = deviceStep.omit({type:true}).extend({id:z.string(), progress:finite}).strict()
 const markers = z.array(pathMarker).optional()
 
+const moveTiming = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('speed'), speed: finite }).strict(),
+  z.object({ mode: z.literal('duration'), seconds: finite }).strict(),
+])
+const timing = moveTiming.optional()
+
 const step = z.discriminatedUnion('type', [
-  point.extend({ type: z.literal('line'), markers }),
+  point.extend({ type: z.literal('line'), markers, timing }),
   point.extend({ type: z.literal('bezier'), control1: point, control2: point,
-    headingMode: z.enum(['constant', 'linear', 'tangent']).default('constant'), endHeading: finite.optional(), markers,
+    headingMode: z.enum(['constant', 'linear', 'tangent']).default('constant'), endHeading: finite.optional(), markers, timing,
   }),
-  point.extend({ type: z.literal('spline'), startTangent: finite, endTangent: finite, markers }),
+  point.extend({ type: z.literal('spline'), startTangent: finite, endTangent: finite, markers, timing }),
   z.object({ type: z.literal('turn'), angle: finite }).strict(),
   z.object({ type: z.literal('wait'), seconds: finite }).strict(),
   deviceStep,
@@ -144,6 +158,7 @@ export const projectSchema = z.object({
   name: z.string(),
   robot: z.object({
     devices: z.array(device).optional(),
+    actuatorGroups: z.array(actuatorGroup).optional(),
     geometry: z.object({
       length: finite,
       width: finite,
@@ -202,5 +217,8 @@ export type Calibration = Project['calibration']
 
 export type PedroCalibration = z.infer<typeof pedroCalibration>
 export type Device = z.infer<typeof device>
+export type ActuatorGroup = z.infer<typeof actuatorGroup>
 export type DeviceStep = z.infer<typeof deviceStep>
 export type PathMarker = z.infer<typeof pathMarker>
+
+export type MoveTiming = z.infer<typeof moveTiming>

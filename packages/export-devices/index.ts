@@ -1,4 +1,5 @@
 import { WHEEL_ROLES, type Project } from '../project/index.ts';
+import { groupOutputs } from '../project/devices.ts';
 
 const javaDirectory = 'TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/';
 function number(value: number): string {
@@ -11,6 +12,8 @@ export const hasEnabledDevices = (project: Project) => Boolean(project.robot.dev
 export const deviceIntegrationGuide = `## Mechanism devices
 
 Configure hardware-map names in the Robot Controller exactly as entered in the editor. Disabled devices are not bound or commanded. The generated PlannedDevices class configures only enabled devices, checks object identity against drive motors, the IMU and active tracking encoders, and rejects duplicate mechanism hardware aliases.
+
+An actuator group accepts one universal call such as \`devices.apply(groupId, "power", 1.0)\` or \`devices.apply(groupId, "stop", 0.0)\`. The project lists stable group IDs under robot.actuatorGroups. Group input ranges from −1 to +1. Power outputs and velocity motors multiply that input by their signed scale and configured maximum power or RPM. A positional servo interpolates between its two recorded positions. A zero input sends it to the midpoint. Group STOP uses its configured stop position or holds its previous target when that position is unset. An individual command can subsequently override that member. A failure during dispatch stops all owned outputs.
 
 Motor and continuous-servo outputs initialize at zero. No route device command runs before Start. A standalone device step ends the current motion block. Path-action markers instead change outputs once during a move without splitting the continuous path. Marker progress is a fraction of the attached move's arc length; equal-position markers retain saved order. Settings persist through subsequent driving, turns and waits until changed or stopped. Start a flywheel early on an approach, or use a Wait step when stopped spin-up is intended. Starting velocity control does not wait for measured speed. Preview shows commanded states only; it does not simulate mechanism motion, load, acceleration or readiness.
 
@@ -33,6 +36,25 @@ export function deviceJavaFiles(project: Project, includeEmpty = false): Record<
     if (device.kind === 'servo') return `            bindServo(map, ${common}, ${number(device.minPosition)}, ${number(device.maxPosition)}, ${device.stopPosition === null ? 'null' : number(device.stopPosition)});`;
     return `            bindContinuousServo(map, ${common}, ${number(device.maxPower)});`;
   });
+  const groups = project.robot.actuatorGroups ?? [];
+  const groupCases = groups.map(group => {
+    const members = groupOutputs(project, group);
+    if (!members.length || members.length !== group.members.length) throw new Error(`Incomplete actuator group: ${group.id}`);
+    const stop = members.map(member => `                    outputs.get(${JSON.stringify(member.deviceId)}).stop(true);`);
+    const drive = members.map(member => {
+      const target = member.command === 'position'
+        ? `groupPosition(value, ${number(member.negative)}, ${number(member.positive)})`
+        : `value * ${number(member.factor)}`;
+      return `                    outputs.get(${JSON.stringify(member.deviceId)}).apply("${member.command}", ${target});`;
+    });
+    return [`            case ${JSON.stringify(group.id)}:`, '                if ("stop".equals(command)) {', ...stop,
+      '                } else {', '                    if (!"power".equals(command)) throw new IllegalArgumentException("Actuator group requires power or stop");',
+      '                    range(value, -1.0, 1.0);', ...drive, '                }', '                return;'].join('\n');
+  });
+  const groupDispatch = groupCases.length ? `
+            switch (id) {
+${groupCases.join('\n')}
+            }` : '';
   const pedro = project.exportTarget === 'pedro-3.0';
   const configImport = pedro ? 'import static org.firstinspires.ftc.teamcode.ftcplan.PlannedPedroConfig.*;\n' : '';
   const reservations = pedro ? `            // Reserve only hardware actually used by the selected localizer.
@@ -114,7 +136,7 @@ ${bindings.join('\n')}
     public void apply(String id, String command, double value) {
         if (!started || closed) throw new IllegalStateException("Device commands require an active started controller");
         try {
-            if (!Double.isFinite(value)) throw new IllegalArgumentException("Non-finite device command");
+            if (!Double.isFinite(value)) throw new IllegalArgumentException("Non-finite device command");${groupDispatch}
             Output output = outputs.get(id);
             if (output == null) throw new IllegalArgumentException("Unknown or disabled device: " + id);
             output.apply(command, value);
@@ -124,7 +146,14 @@ ${bindings.join('\n')}
         }
     }
 
-    private void claim(String id, Object device, Output output) {
+${groups.some(group => group.members.some(member => 'position' in member)) ? `    private static double groupPosition(double input, double negative, double positive) {
+        if (input == -1.0) return negative;
+        if (input == 1.0) return positive;
+        double target = negative + (positive - negative) * ((input + 1.0) / 2.0);
+        return Math.min(Math.max(negative, positive), Math.max(Math.min(negative, positive), target));
+    }
+
+` : ''}    private void claim(String id, Object device, Output output) {
         if (outputs.containsKey(id)) throw new IllegalArgumentException("Duplicate device id: " + id);
         if (device == null || !claimed.add(device)) throw new IllegalArgumentException("Device aliases an existing motor, sensor or mechanism: " + id);
         outputs.put(id, output);

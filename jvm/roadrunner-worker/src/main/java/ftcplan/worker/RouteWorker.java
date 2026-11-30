@@ -5,6 +5,8 @@ import com.acmerobotics.roadrunner.Action;
 import com.acmerobotics.roadrunner.AngularVelConstraint;
 import com.acmerobotics.roadrunner.MecanumKinematics;
 import com.acmerobotics.roadrunner.MinVelConstraint;
+import com.acmerobotics.roadrunner.TranslationalVelConstraint;
+import com.acmerobotics.roadrunner.VelConstraint;
 import com.acmerobotics.roadrunner.NullAction;
 import com.acmerobotics.roadrunner.Pose2d;
 import com.acmerobotics.roadrunner.ParallelAction;
@@ -59,7 +61,7 @@ public final class RouteWorker {
                                Double lateralMultiplier) {}
 
     private record Operation(String type, Double x, Double y, Double tangent, Double startTangent,
-                             Double endTangent, Double angle, Double seconds, String deviceId, String command, Double value, Integer stepIndex, List<Marker> markers) {
+                             Double endTangent, Double angle, Double seconds, String deviceId, String command, Double value, Integer stepIndex, List<Marker> markers, Double speedLimit) {
         Vector2d position() {
             return new Vector2d(finite(x, "target x"), finite(y, "target y"));
         }
@@ -240,11 +242,13 @@ public final class RouteWorker {
                     }
                     previous = operation.position();
                 }
+                VelConstraint velocityOverride = operation.speedLimit == null ? null : new MinVelConstraint(
+                        List.of(builder.getBaseVelConstraint(), new TranslationalVelConstraint(positive(operation.speedLimit, "speedLimit"))));
                 builder = switch (operation.type) {
                     case "line" -> builder.setTangent(finite(operation.tangent, "tangent"))
-                            .strafeToConstantHeading(operation.position());
+                            .strafeToConstantHeading(operation.position(), velocityOverride);
                     case "spline" -> builder.setTangent(finite(operation.startTangent, "startTangent"))
-                            .splineToConstantHeading(operation.position(), finite(operation.endTangent, "endTangent"));
+                            .splineToConstantHeading(operation.position(), finite(operation.endTangent, "endTangent"), velocityOverride);
                     case "turn" -> builder.turn(finite(operation.angle, "angle"));
                     case "wait" -> builder.waitSeconds(finite(operation.seconds, "seconds"));
                     case "device" -> builder.stopAndAdd(new Device(operation.deviceId, operation.command, operation.value, null, null, commandIndex++));

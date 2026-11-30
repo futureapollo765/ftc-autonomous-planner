@@ -45,16 +45,46 @@ The selected values also govern braking and endpoint settling.
 
 The runtime applies the configured heading gain limit, continuous deadband and
 maximum heading feedback after selecting the calibration. Pedro’s allocator
-checks each mixed wheel against the live power cap. During autonomous startup,
-the translation budget grows with elapsed active command time. This allows a
-stationary chassis to build power while keeping heading response, braking,
-STOP and cap reductions immediate. The identification drive stays unramped.
+checks each mixed wheel against the live power cap. The exported drivetrain owns
+the four drive motors in `RUN_WITHOUT_ENCODER`. The live wheel ceiling and the
+fraction of calibrated path speed both default to 1.0. An explicitly saved
+lower power cap still applies. The optional startup power ramp defaults to off.
 
-Run the exported passive sensor check to verify a level IMU, increasing yaw
-during a counterclockwise turn, and encoder signs during independent wheel
-movement. Confirm the mount, then check the selected profile, effective heading
-gain and live cap during autonomous INIT. Driver Station and Dashboard show
-requested translation, startup budget, wheel power commands and measured speed.
+The generated `PlannerForesight` follows the route's velocity and acceleration
+constraints. At the start of coasting it seeds the target from measured speed.
+On subsequent powered coast updates it advances from the previous constrained
+target, counting at most 50 ms per update. This allows the target to rise while
+the chassis is stationary. Braking uses Pedro’s native profile, and STOP zeros
+the outputs. Users can enable the additional command-time power ramp for bench
+tests under **Robot inspector → Tuning → Autonomous behavior**.
+
+The OpMode owns the drive and configured mechanisms after START. Driver Station
+and Dashboard report requested versus applied commands. Each power-mode motor
+and CR servo receives a normalized SDK power request. An authored speed cap,
+turn correction, braking, a saved calibration, or a mechanism's configured
+power limit can yield commands below full output. The movement timeout applies
+to a whole compound path. Use the passive sensor check for mounting and signs.
+
+The FTC SDK accepts motor power between −1 and +1. Available battery voltage,
+the in-line fuse, the hub's output current and thermal protection, drivetrain
+load and wheel traction affect what the robot can deliver. Servo power is also
+shared across the hub's servo supply. Measured motion depends on sensor
+configuration and calibration. STOP and robot-controller disconnect protection
+still apply. [REV Control Hub specifications](https://docs.revrobotics.com/duo-control/control-system-overview/control-hub-basics)
+
+## Travel and stop timing
+
+Select a line, spline or Bézier and open **Move timing**. **Use global speed**
+inherits the route limit. **Speed limit** sets that move's linear ceiling.
+**Target travel time** derives a ceiling from the move’s arc length divided by
+the requested seconds. The global limit bounds both modes. Acceleration,
+braking, heading and tracking error affect actual arrival time. Connected
+moves can use different limits within one path.
+
+**Wait after arrival** edits the Wait step immediately following the move. A
+positive duration ends the current motion block and holds at the waypoint.
+Zero removes that wait. A path action can still operate a mechanism while the
+robot is traveling.
 
 ## Curves, headings and joins
 

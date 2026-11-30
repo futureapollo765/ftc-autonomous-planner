@@ -13,7 +13,7 @@ function usableSamples(samples: MarkerPathSample[]): boolean {
       (index === 0 || point.progress > samples[index - 1].progress));
 }
 
-function sampledCurve(start: Point, first: Point, second: Point, end: Point): MarkerPathSample[] {
+export function sampleCubic(start: Point, first: Point, second: Point, end: Point) {
   let length = 0;
   const points = Array.from({ length: 257 }, (_, index) => {
     const t = index / 256, u = 1 - t;
@@ -27,8 +27,18 @@ function sampledCurve(start: Point, first: Point, second: Point, end: Point): Ma
     length += Math.hypot(points[index].x - points[index - 1].x, points[index].y - points[index - 1].y);
     points[index].progress = length;
   }
-  if (!Number.isFinite(length) || length <= 0) return [];
-  return points.map(point => ({ ...point, progress: point.progress / length }));
+  const samples = Number.isFinite(length) && length > 0
+    ? points.map(point => ({ ...point, progress: point.progress / length })) : [];
+  return { length, samples };
+}
+
+export function pedroCurveControls(start: Point, step: Extract<Project['routine']['steps'][number], { type: 'bezier' | 'spline' }>): [Point, Point] {
+  if (step.type === 'bezier') return [step.control1, step.control2];
+  const handle = Math.hypot(step.x - start.x, step.y - start.y) / 3;
+  return [
+    { x: start.x + Math.cos(step.startTangent) * handle, y: start.y + Math.sin(step.startTangent) * handle },
+    { x: step.x - Math.cos(step.endTangent) * handle, y: step.y - Math.sin(step.endTangent) * handle },
+  ];
 }
 
 /** Actual backend paths win; offline curves use a clearly approximate chord-distance lookup. */
@@ -46,10 +56,8 @@ export function markerPaths(project: Project, compiledPaths: readonly CompiledMa
         paths.push({ stepIndex, approximate: false, samples: [{ ...start, progress: 0 }, { x: step.x, y: step.y, progress: 1 }] });
       }
     } else {
-      const chord = Math.hypot(step.x - start.x, step.y - start.y) / 3;
-      const first = step.type === 'bezier' ? step.control1 : { x: start.x + Math.cos(step.startTangent) * chord, y: start.y + Math.sin(step.startTangent) * chord };
-      const second = step.type === 'bezier' ? step.control2 : { x: step.x - Math.cos(step.endTangent) * chord, y: step.y - Math.sin(step.endTangent) * chord };
-      const samples = sampledCurve(start, first, second, step);
+      const [first, second] = pedroCurveControls(start, step);
+      const { samples } = sampleCubic(start, first, second, step);
       if (samples.length) paths.push({ stepIndex, samples, approximate: true });
     }
     start = step;

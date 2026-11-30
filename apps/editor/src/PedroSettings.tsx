@@ -57,16 +57,20 @@ export function PedroSettings({project,onChange}:{project:Project;onChange:(muta
   </details>
   <details className="card" open data-path="pedroRuntime">
     <summary>Autonomous behavior <CountBadge issues={runtimeIssues} /></summary>
-    <p className="muted robot-note">The follower applies heading protection after selecting its calibration at INIT. The translation ramp starts with the first active command. The wheel power cap stays live.</p>
+    <p className="muted robot-note">The follower applies heading protection after selecting its calibration at INIT. The path uses your speed and acceleration limits. The wheel power cap stays live.</p>
     <div className="robot-fields">
       {([
-        ['maxDrivePower', 'Maximum wheel power'], ['headingKpLimit', 'Effective heading P limit (power/rad)'],
+        ['maxDrivePower', 'Maximum wheel power'], ['maxPathSpeed', 'Fraction of calibrated path speed'], ['headingKpLimit', 'Effective heading P limit (power/rad)'],
         ['headingDeadbandDegrees', 'Heading deadband (°)'], ['maxHeadingFeedback', 'Maximum heading feedback'],
-        ['driveStartupPowerPerSecond', 'Translation ramp (power/s)'],
       ] as const).map(([key, label]) => <NumberInput key={key} precise label={label} value={policy[key]} path={`pedroRuntime.${key}`}
         onChange={value => onChange(draft => { (draft.pedroRuntime ??= {})[key] = value; })}/>)}
     </div>
     <div className="robot-fields">
+      <Toggle label="Enable startup power ramp" checked={policy.useStartupPowerRamp}
+        onChange={value => onChange(draft => { (draft.pedroRuntime ??= {}).useStartupPowerRamp = value; })}/>
+      {policy.useStartupPowerRamp && <NumberInput label="Translation ramp (power/s)" precise path="pedroRuntime.driveStartupPowerPerSecond"
+        value={policy.driveStartupPowerPerSecond}
+        onChange={value => onChange(draft => { (draft.pedroRuntime ??= {}).driveStartupPowerPerSecond = value; })}/>}
       {([['useSavedCalibration', 'Load matching saved calibration'], ['requireSavedCalibration', 'Require saved calibration']] as const).map(([key,label]) =>
         <Toggle key={key} label={label} checked={policy[key]} onChange={value => onChange(draft => { (draft.pedroRuntime ??= {})[key] = value; })}/>)}
       <TextInput label="Saved calibration profile ID" path="pedroRuntime.savedProfileId" mono wide

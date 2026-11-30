@@ -1,9 +1,9 @@
+import { CURVE_INTERVALS, roadRunnerSplinePoint } from '../geometry/curves.ts';
 import { headingDelta } from '../geometry/index.ts';
 import type { PathMarker, Point, Pose, Project } from '../project/index.ts';
 import { resolveProject, type CompilationResult, type DeviceEvent, type Operation, type Sample } from './index.ts';
 import { resolvePedroProject, resolvedGeometryWarnings, type PedroMove } from './pedro.ts';
 
-const CURVE_INTERVALS = 256;
 const MAX_STEPS = 1_000;
 const MAX_SAMPLES = 100_000;
 const MAX_MARKERS = 10_000;
@@ -27,22 +27,6 @@ function cubic(start: Point, first: Point, second: Point, end: Point, t: number)
   };
 }
 
-/** Quintic Hermite with zero second derivatives at each end. The pinned RR 1.0.1
- * builder scales endpoint first derivatives by chord length before arc reparameterization.
- * We sample that geometric contract; this is not Road Runner's motion-profile solver.
- * https://maven.brott.dev/com/acmerobotics/roadrunner/core/1.0.1/core-1.0.1-sources.jar */
-function quintic(start: Point, end: Point, startTangent: number, endTangent: number, t: number): Point {
-  const chord = Math.hypot(end.x - start.x, end.y - start.y);
-  const t2 = t * t, t3 = t2 * t, t4 = t3 * t, t5 = t4 * t;
-  const endWeight = 10 * t3 - 15 * t4 + 6 * t5;
-  const startSlopeWeight = t - 6 * t3 + 8 * t4 - 3 * t5;
-  const endSlopeWeight = -4 * t3 + 7 * t4 - 3 * t5;
-  return {
-    x: start.x * (1 - endWeight) + end.x * endWeight + chord * (Math.cos(startTangent) * startSlopeWeight + Math.cos(endTangent) * endSlopeWeight),
-    y: start.y * (1 - endWeight) + end.y * endWeight + chord * (Math.sin(startTangent) * startSlopeWeight + Math.sin(endTangent) * endSlopeWeight),
-  };
-}
-
 function moveGeometry(operation: MovingOperation, start: Pose): CurvePoint[] {
   const end = 'end' in operation ? operation.end : operation;
   const intervals = operation.type === 'line' ? 1 : CURVE_INTERVALS;
@@ -53,7 +37,7 @@ function moveGeometry(operation: MovingOperation, start: Pose): CurvePoint[] {
     const point = operation.type === 'line'
       ? { x: start.x * (1 - t) + end.x * t, y: start.y * (1 - t) + end.y * t }
       : operation.type === 'spline'
-        ? quintic(start, end, operation.startTangent, operation.endTangent, t)
+        ? roadRunnerSplinePoint(start, end, operation.startTangent, operation.endTangent, t)
         : cubic(start, operation.controls[0], operation.controls[1], end, t);
     // Set exact endpoints so accumulated rounding cannot disconnect subsequent moves.
     if (index === 0) { point.x = start.x; point.y = start.y; }
@@ -130,10 +114,11 @@ export function compileBrowserMotion(project: Project): CompilationResult {
     if (operation.type === 'line' || operation.type === 'spline' || operation.type === 'bezier') {
       trajectoryStart ??= startTime;
       const points = moveGeometry(operation, before);
+      const speed = operation.speedLimit ?? request.motion.constraints.maxWheelVel;
       const times: number[] = [];
       for (const point of points) {
         const previous = last();
-        const elapsed = Math.max(Math.hypot(point.x - previous.x, point.y - previous.y) / request.motion.constraints.maxWheelVel,
+        const elapsed = Math.max(Math.hypot(point.x - previous.x, point.y - previous.y) / speed,
           Math.abs(point.heading - previous.heading) / request.motion.constraints.maxAngVel);
         if (elapsed > 0) append({ time: previous.time + elapsed, x: point.x, y: point.y, heading: point.heading });
         times.push(last().time);

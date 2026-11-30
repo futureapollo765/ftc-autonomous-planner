@@ -19,11 +19,25 @@ function path(move: PedroMove): string {
     : `new BezierCurve(${[move.start, ...move.controls, move.end].map(point).join(', ')})`;
   const heading = move.headingMode === 'constant' ? `.constant(${number(move.start.heading)})`
     : move.headingMode === 'linear' ? `.linear(${number(move.start.heading)}, ${number(move.end.heading)})` : '.tangent()';
-  return `new AtomicPath(${geometry})${heading}`;
+  const segment = `new AtomicPath(${geometry})${heading}`;
+  return move.speedLimit === undefined ? segment
+    : `withSpeed(${segment}, velocityLimit, ${number(move.speedLimit)})`;
+}
+
+function hasMoveTiming(motion: ResolvedPedroMotion): boolean {
+  return motion.operations.some(operation => 'speedLimit' in operation);
 }
 
 /** This class is also compiled and sampled by the desktop worker's geometry parity check. */
 export function generatePedroRoute(motion: ResolvedPedroMotion): string {
+  const speedArgument = hasMoveTiming(motion) ? 'com.pedropathing.config.ConfigVar<Double> velocityLimit' : '';
+  const timingMethods = speedArgument ? `
+    /** Geometry-only view for diagnostics. Pass the follower's own constraint for timed driving. */
+    public static Path[] paths() { return paths(null); }
+    private static Path withSpeed(Path path, ${speedArgument}, double speed) {
+        return velocityLimit == null ? path : path.with(velocityLimit.at(Math.min(velocityLimit.get(), speed)));
+    }
+` : '';
   const paths: string[] = [];
   const kinds: number[] = [];
   const values: number[] = [];
@@ -77,7 +91,7 @@ import com.pedropathing.paths.CompoundPath;
 public final class PlannedPedroRoute {
     private PlannedPedroRoute() {}
     public static Pose startPose() { return new Pose(${number(motion.start.x)}, ${number(motion.start.y)}, ${number(motion.start.heading)}); }
-    public static Path[] paths() { return new Path[]{
+${timingMethods}    public static Path[] paths(${speedArgument}) { return new Path[]{
         ${paths.join(',\n        ')}
     }; }
     // 0 = compound path, 1 = relative turn, 2 = wait, 3 = device command. Paths are consumed in order.
@@ -135,10 +149,11 @@ function generateConfiguration(project: Project, template: string): string {
     add('double', constantName(key), number(project.limits[key]));
   }
   for (const [key, value] of Object.entries({
-    MAX_DRIVE_POWER: runtime.maxDrivePower, HEADING_KP_LIMIT: runtime.headingKpLimit,
+    MAX_DRIVE_POWER: runtime.maxDrivePower, MAX_PATH_SPEED: runtime.maxPathSpeed, HEADING_KP_LIMIT: runtime.headingKpLimit,
     HEADING_DEADBAND_DEGREES: runtime.headingDeadbandDegrees, MAX_HEADING_FEEDBACK: runtime.maxHeadingFeedback,
     DRIVE_STARTUP_POWER_PER_SECOND: runtime.driveStartupPowerPerSecond,
   })) add('double', key, number(value));
+  add('boolean', 'USE_STARTUP_POWER_RAMP', String(runtime.useStartupPowerRamp));
   add('boolean', 'USE_SAVED_CALIBRATION', String(runtime.useSavedCalibration));
   add('boolean', 'REQUIRE_SAVED_CALIBRATION', String(runtime.requireSavedCalibration));
   settings.push(`    public static final String SAVED_PROFILE_ID = ${JSON.stringify(runtime.savedProfileId)};`);
@@ -148,7 +163,7 @@ function generateConfiguration(project: Project, template: string): string {
 
 export const pedroTemplateNames = [
   'PlannedPedroAuto', 'PlannedPedroConfig', 'PlannerPedroRobot', 'PlannerPedroLocalizer',
-  'PlannerDriveRamp', 'PlannerHeadingControl', 'PlannerHeadingSettling', 'PlannerHardwareLookup',
+  'PlannerForesight', 'PlannerDriveRamp', 'PlannerHeadingControl', 'PlannerHeadingSettling', 'PlannerHardwareLookup',
   'ForesightHardwareFingerprint', 'ForesightCalibration', 'PlannerSensorCheck',
 ] as const;
 export type PedroTemplateName = typeof pedroTemplateNames[number];
@@ -171,7 +186,9 @@ export function exportPedroBundleWithAssets(project: Project, assets: PedroExpor
   const hasDevices = hasEnabledDevices(project);
   const sources = pedroTemplateNames.map(name => {
     const template = assets.templates[name];
-    const source = name === 'PlannedPedroConfig' ? generateConfiguration(project, template) : template;
+    const source = name === 'PlannedPedroConfig' ? generateConfiguration(project, template)
+      : name === 'PlannedPedroAuto' ? template.replace('/* route speed constraint */',
+        hasMoveTiming(resolved.motion) ? 'robot.routeSpeedConstraint()' : '') : template;
     return [`${javaDirectory}${name}.java`, source];
   });
   return {
@@ -217,13 +234,13 @@ ${tracking ? 'Active tracking encoders, in configuration order:\n\n' + podWiring
 
 1. Select **FTC Planner Sensor Check**. With the chassis level, verify pitch/roll near zero and increasing yaw on a hand turn counterclockwise. Hand-move along each configured pod direction and verify its signed displacement. Confirm the mounting in the project or Dashboard after checking the physical robot.
 2. Place the configured chassis origin at (${start.x}, ${start.y}) inches and heading ${start.heading} radians. Select **FTC Planner Pedro Autonomous** and INIT. Check the profile source, selected/effective heading gain, sensor configuration and power cap before START. Initialization faults remain visible on the Driver Station. Correct the fault, then STOP and INIT again.
-3. Test at the exported wheel power cap (${runtime.maxDrivePower}). STOP if heading oscillates. During motion, Driver Station and Dashboard report target/measured speed, heading/error, path progress, startup budget, commanded components and actual SDK wheel commands at about 10 Hz. If substantial commanded power produces no motion, stop and check voltage, wiring and mechanics.
+3. Test at the exported wheel power cap (${runtime.maxDrivePower}). STOP if heading oscillates. During motion, Driver Station and Dashboard report target/measured speed, heading/error, path progress, path speed fraction and acceleration, commanded components and actual SDK wheel commands at about 10 Hz. If substantial commanded power produces no motion, stop and check voltage, wiring and mechanics.
 
 ## Motion and mechanisms
 
 Field coordinates are centered, in inches. Heading is counterclockwise from field +X. The robot body axes are +X forward and +Y left. The IMU mount uses the configured cardinal axes or SDK intrinsic ZYX angles in degrees.
 
-Adjacent moves share a Pedro CompoundPath. Align join tangents for smooth motion. An explicit turn, wait or standalone device command ends a block. A path marker latches a mechanism command during motion. Marker distance is measured on its own segment using 256 sampled intervals; the runtime dispatches against actual follower progress. A zero-distance marker runs before the first drive update. Path skipping flushes any remaining markers on the previous segment; equal-progress markers retain their saved order. Place precision-sensitive actions ahead of the native segment transition. STOP, timeout and command failures abort further dispatch. The movement timeout (${project.pedroCalibration!.pathTimeoutSeconds} s) covers each entire compound path. Turns track unwrapped IMU yaw. ${hasDevices ? 'Only explicitly scheduled mechanism commands actuate devices after START.' : 'This project has no enabled mechanism devices.'}
+Adjacent moves share a Pedro CompoundPath. A move's speed or nominal travel time, when set, supplies a native Foresight velocity constraint for that segment. Duration uses sampled arc length divided by requested seconds and the global speed ceiling. Heading changes, braking, startup ramp and available drive power can extend actual travel time. A Wait step holds at a stop for its entered duration. Align join tangents for smooth motion. An explicit turn, wait or standalone device command ends a block. A path marker latches a mechanism command during motion. Marker distance is measured on its own segment using 256 sampled intervals; the runtime dispatches against actual follower progress. A zero-distance marker runs before the first drive update. Path skipping flushes any remaining markers on the previous segment; equal-progress markers retain their saved order. Place precision-sensitive actions ahead of the native segment transition. STOP, timeout and command failures abort further dispatch. The movement timeout (${project.pedroCalibration!.pathTimeoutSeconds} s) covers each entire compound path. Turns track unwrapped IMU yaw. ${hasDevices ? 'Only explicitly scheduled mechanism commands actuate devices after START.' : 'This project has no enabled mechanism devices.'}
 
 Tracking wheels use their configured rolling direction, scale and position relative to the pose origin. The localizer subtracts (-y*cos(a)+x*sin(a))*dHeading from each wheel's travel before solving translation by least squares. It uses the same observation for velocity. Reading raw counts reverses the SDK motor direction exactly once before applying pod polarity. Every active pod must refer to a distinct encoder. A drive motor can supply its own encoder connector by sharing the same hardware-map name. The START baseline leaves hardware encoder counts intact. Drive-encoder fallback uses its own configured forward and lateral scales.
 
@@ -233,7 +250,7 @@ The exported source tuning is **${project.pedroCalibration!.provenance}**. In th
 
 Dashboard **PlannedPedroConfig** applies mounting, calibration and policy edits at the next INIT. MAX_DRIVE_POWER applies live to the allocator and every mixed wheel output. With USE_SAVED_CALIBRATION enabled, a complete matching 17-value profile in the Robot Controller private file **files/${runtime.savedProfileId}-tuning/foresight-v1.properties** overrides the source tuning. Use the same saved profile ID in the tuner and autonomous exports. Profile identity covers active encoder hardware, geometry and IMU mounting. Corrupt, incomplete or mismatched profiles block INIT. A missing file uses the source when the profile is optional. REQUIRE_SAVED_CALIBRATION blocks a missing profile and requires loading to be enabled.
 
-After selecting the profile, autonomous caps effective heading gain at ${runtime.headingKpLimit}, subtracts a continuous ${runtime.headingDeadbandDegrees}° deadband and bounds heading feedback at ${runtime.maxHeadingFeedback} power. The raw heading gain remains available for inspection. Pedro ${pins.pedroCore}'s native measured-speed acceleration constraint is disabled in autonomous. A translation-only startup budget increases at ${runtime.driveStartupPowerPerSecond} power/s of commanded time, with at most 0.05 s counted per update. STOP, braking, heading and live cap decreases apply immediately. Speed, geometry, heading and braking can request less than the cap. The separate identification drivetrain factory provides full power without the startup ramp for a tuner's explicitly confirmed run.
+After selecting the profile, autonomous caps effective heading gain at ${runtime.headingKpLimit}, subtracts a continuous ${runtime.headingDeadbandDegrees}° deadband and bounds heading feedback at ${runtime.maxHeadingFeedback} power. The raw heading gain remains available for inspection. Autonomous uses the project's speed and acceleration settings to advance Pedro's coasting target across successive active updates, even from stationary encoders. Each update counts at most 0.05 s. Braking follows Pedro's braking profile. The path speed fraction is ${runtime.maxPathSpeed}, with a live wheel-power ceiling of ${runtime.maxDrivePower}. The optional translation-only bench ramp is ${runtime.useStartupPowerRamp ? 'enabled at '+runtime.driveStartupPowerPerSecond+' power/s' : 'disabled'}. STOP, braking, heading and cap reductions remain immediate. The separate identification drivetrain factory provides full power without the startup ramp for a tuner's explicitly confirmed run.
 
 The preview verifies curve geometry and estimates time using project limits. Physical mounting, traction, braking, mechanism operation and startup require robot checks.
 

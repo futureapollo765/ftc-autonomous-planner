@@ -143,3 +143,39 @@ test('Road Runner markers stay on their move across tangent breaks and reversals
     assert.equal(parity.deviceEvents,9); assert.equal(parity.maximumPositionError,0);
   } finally { await rm(directory,{recursive:true,force:true}); }
 });
+
+test('Road Runner applies independent speed and nominal duration limits on a continuous trajectory', {timeout:120_000}, async () => {
+  const project = projectWithIntake();
+  project.routine.steps = [
+    { type: 'line', x: 32, y: 0, timing: {mode: 'speed', speed: 8}, markers: [marker('join', 1)] },
+    { type: 'spline', x: 58, y: 18, startTangent: 0, endTangent: Math.PI / 2,
+      timing: {mode: 'duration', seconds: 7}, markers: [marker('midpoint', .5), marker('arrived', 1)] },
+    { type: 'wait', seconds: 1.25 },
+    { type: 'line', x: 58, y: 42 },
+  ];
+  const request = resolveProject(project);
+  const [first, curve, , inherited] = request.motion.operations;
+  assert.ok(first.type === 'line' && curve.type === 'spline' && inherited.type === 'line');
+  assert.equal(first.speedLimit, 8);
+  assert.ok(curve.speedLimit! > Math.hypot(26, 18) / 7);
+  assert.equal(inherited.speedLimit, undefined);
+  const preview = await compileMotion(request);
+  assert.deepEqual(preview.phases.map(phase => phase.type), ['trajectory', 'wait', 'trajectory']);
+  const [junction, middle, end] = preview.deviceEvents!;
+  assert.ok(junction.time >= 32 / 8 - .01);
+  assert.ok(end.time - junction.time >= 7 - .02);
+  assert.ok(junction.time < middle.time && middle.time < end.time);
+  assert.ok(Math.abs(preview.phases[1].endTime - end.time - 1.25) < 1e-9);
+  const directory = await mkdtemp(join(tmpdir(), 'rr-move-timing-'));
+  try {
+    const file = join(directory, 'PlannedRoute.java');
+    const source = generateRoute(request.motion);
+    await writeFile(file, source);
+    const verify = () => JSON.parse(execFileSync(process.execPath, [worker, 'verify', file], {
+      input: JSON.stringify(request), encoding: 'utf8', timeout: 90_000, stdio: 'pipe',
+    }));
+    assert.equal(verify().maximumTimeError, 0);
+    await writeFile(file, source.replace('TranslationalVelConstraint(8.0)', 'TranslationalVelConstraint(16.0)'));
+    assert.throws(verify);
+  } finally { await rm(directory, {recursive: true, force: true}); }
+});

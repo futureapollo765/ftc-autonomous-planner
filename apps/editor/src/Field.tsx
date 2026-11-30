@@ -8,6 +8,7 @@ import {
 import { BIOBUZZ_FIELD } from "../../../packages/geometry/field.ts";
 import { moveRoutePoint } from "../../../packages/geometry/curves.ts";
 import { markerPaths, nearestPathPoint, pathMarkerPosition, type PathLocation } from "../../../packages/geometry/markers.ts";
+import { actionTargets } from "../../../packages/project/devices.ts";
 import { pathMarkers } from "../../../packages/project/markers.ts";
 import type { CompilationResult } from "../../../packages/planning/index.ts";
 
@@ -161,12 +162,13 @@ export function Field({
     } else moveRoutePoint(preview, drag.index, drag.x, drag.y);
     return markerPaths(preview);
   }, [project, result, drag]);
+  const targets = new Map(actionTargets(project).map(target => [target.id, target.label]));
   const markers = pathMarkers(project).flatMap(({ stepIndex, marker }) => {
     const dragging = markerDrag?.markerId === marker.id ? markerDrag : undefined;
     const position = dragging?.target ?? pathMarkerPosition(paths, stepIndex, marker.progress);
     if (!position) return [];
     return [{ stepIndex, marker, position, point: screen(position.x, position.y),
-      deviceName: project.robot.devices?.find(device => device.id === marker.deviceId)?.label ?? marker.deviceId }];
+      deviceName: targets.get(marker.deviceId) ?? marker.deviceId }];
   });
   // Lift marker handles off the route so a marker at 0% or 100% never hides a waypoint.
   const markerHandles = markers.map((entry, index) => {

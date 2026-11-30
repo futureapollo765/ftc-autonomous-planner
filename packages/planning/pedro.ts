@@ -1,4 +1,6 @@
 import { configurationHash, projectHash, validateProject, type Project, type Pose, type Point } from '../project/index.ts';
+import { moveSpeedLimit, moveTravelLength } from '../project/timing.ts';
+import { pedroCurveControls } from '../geometry/markers.ts';
 import { headingDelta } from '../geometry/index.ts';
 import type { DeviceOperation } from './index.ts';
 
@@ -8,6 +10,7 @@ export type PedroMove = {
   end: Pose;
   controls: Point[];
   headingMode: 'constant' | 'linear' | 'tangent';
+  speedLimit?: number;
   stepIndex?: number;
   markers?: NonNullable<Extract<Project['routine']['steps'][number], { type: 'line' }>['markers']>;
 };
@@ -79,22 +82,19 @@ export function resolvePedroProject(project: Project): PedroCompilationRequest {
     }
     if (step.type === 'wait' || step.type === 'device') return { ...step };
     const start = { ...previous };
-    const controls: Point[] = [];
+    const controls = step.type === 'line' ? [] : pedroCurveControls(start, step);
     let headingMode: PedroMove['headingMode'] = 'constant';
     let endHeading = previous.heading;
     if (step.type === 'bezier') {
-      controls.push({ ...step.control1 }, { ...step.control2 });
       headingMode = step.headingMode;
       if (headingMode === 'linear') endHeading += headingDelta(previous.heading, step.endHeading ?? previous.heading);
       if (headingMode === 'tangent') endHeading = tangentEndHeading(previous, step, controls);
-    } else if (step.type === 'spline') {
-      // Legacy Hermite-style tangent endpoints convert to a cubic with chord/3 handles.
-      const handleLength = Math.hypot(step.x - previous.x, step.y - previous.y) / 3;
-      controls.push({ x: previous.x + Math.cos(step.startTangent) * handleLength, y: previous.y + Math.sin(step.startTangent) * handleLength });
-      controls.push({ x: step.x - Math.cos(step.endTangent) * handleLength, y: step.y - Math.sin(step.endTangent) * handleLength });
     }
+    const speedLimit = step.timing && moveSpeedLimit(step.timing,
+      moveTravelLength(start, step, project.exportTarget), project.limits.maxWheelVel);
     previous = { x: step.x, y: step.y, heading: endHeading };
     return { type: step.type === 'line' ? 'line' : 'bezier', start, end: { ...previous }, controls, headingMode, stepIndex,
+      ...(speedLimit === undefined ? {} : { speedLimit }),
       ...(step.markers?.length ? { markers: step.markers.map(marker => ({ ...marker })) } : {}) };
   });
   return {

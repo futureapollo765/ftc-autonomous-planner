@@ -1,5 +1,6 @@
 import type { CompilationResult } from '../../../packages/planning/index.ts';
 import type { DeviceStep, Project } from '../../../packages/project/index.ts';
+import { expandDeviceAction } from '../../../packages/project/devices.ts';
 import { deviceActionSummary } from './DeviceActionEditor.tsx';
 
 export function DevicePreview({project,result,time}:{project:Project;result?:CompilationResult;time:number}) {
@@ -7,7 +8,9 @@ export function DevicePreview({project,result,time}:{project:Project;result?:Com
   if (!devices.length) return null;
   const latest = new Map<string,DeviceStep>();
   for (const event of result?.deviceEvents ?? []) {
-    if (event.time <= time) latest.set(event.deviceId,{type:'device',deviceId:event.deviceId,command:event.command,...(event.value===undefined?{}:{value:event.value})});
+    if (event.time > time) break;
+    for (const action of expandDeviceAction(project, {type:'device', deviceId:event.deviceId, command:event.command, value:event.value}))
+      latest.set(action.deviceId, action);
   }
   const finished = result && time >= result.duration;
   return <section className="device-preview" aria-label="Planned device commands">
