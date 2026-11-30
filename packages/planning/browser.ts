@@ -1,8 +1,9 @@
 import { CURVE_INTERVALS, roadRunnerSplinePoint } from '../geometry/curves.ts';
+import { sampleCubic } from '../geometry/markers.ts';
 import { headingDelta } from '../geometry/index.ts';
 import type { PathMarker, Point, Pose, Project } from '../project/index.ts';
 import { resolveProject, type CompilationResult, type DeviceEvent, type Operation, type Sample } from './index.ts';
-import { resolvePedroProject, resolvedGeometryWarnings, type PedroMove } from './pedro.ts';
+import { resolvePedroProject, resolvedGeometryWarnings, type PedroMove, type PedroOperation } from './pedro.ts';
 
 const MAX_STEPS = 1_000;
 const MAX_SAMPLES = 100_000;
@@ -27,9 +28,9 @@ function cubic(start: Point, first: Point, second: Point, end: Point, t: number)
   };
 }
 
-function moveGeometry(operation: MovingOperation, start: Pose): CurvePoint[] {
+function moveGeometry(operation: MovingOperation, start: Pose, sampleLine = false): CurvePoint[] {
   const end = 'end' in operation ? operation.end : operation;
-  const intervals = operation.type === 'line' ? 1 : CURVE_INTERVALS;
+  const intervals = operation.type === 'line' && !sampleLine ? 1 : CURVE_INTERVALS;
   let distance = 0, heading = start.heading;
   const points: CurvePoint[] = [];
   for (let index = 0; index <= intervals; index++) {
@@ -62,6 +63,45 @@ function moveGeometry(operation: MovingOperation, start: Pose): CurvePoint[] {
   return points;
 }
 
+type ReversalBlock = { offset: number; length: number; startsAtRest: boolean; endsAtRest: boolean };
+
+/** Distances run through the entire compound block so short moves next to a cusp can brake on the preceding move. */
+function reversalBlocks(operations: PedroOperation[]): Map<number, ReversalBlock> {
+  const blocks = new Map<number, ReversalBlock>();
+  if (!operations.some(op => 'stopAtEnd' in op)) return blocks;
+  let startsAtRest = false;
+  for (let index = 0; index < operations.length;) {
+    if (!('end' in operations[index])) {
+      if (operations[index++].type === 'turn') startsAtRest = false;
+      continue;
+    }
+    const begin = index;
+    let endsAtRest = false;
+    while (index < operations.length && 'end' in operations[index]) {
+      const move = operations[index++] as PedroMove;
+      if (move.stopAtEnd === 'reversal') { endsAtRest = true; break; }
+    }
+    if (startsAtRest || endsAtRest) {
+      let length = 0;
+      for (let child = begin; child < index; child++) {
+        const move = operations[child] as PedroMove;
+        blocks.set(child, { offset: length, length: 0, startsAtRest, endsAtRest });
+        length += move.type === 'line' ? Math.hypot(move.end.x - move.start.x, move.end.y - move.start.y)
+          : sampleCubic(move.start, move.controls[0], move.controls[1], move.end).length;
+      }
+      for (let child = begin; child < index; child++) blocks.get(child)!.length = length;
+    }
+    startsAtRest = endsAtRest;
+  }
+  return blocks;
+}
+
+// Elapsed time for this chord under v² = 2ad, measured from a mandatory stop.
+function timeFromRest(distance: number, from: number, to: number, acceleration: number): number {
+  if (distance <= 0) return 0;
+  return 2 * distance / (Math.sqrt(2 * acceleration * Math.max(0, from)) + Math.sqrt(2 * acceleration * Math.max(0, to)));
+}
+
 function markerTime(points: CurvePoint[], times: number[], progress: number, startTime: number): number {
   if (progress === 0) return startTime;
   if (progress === 1) return times.at(-1)!;
@@ -92,6 +132,7 @@ export function compileBrowserMotion(project: Project): CompilationResult {
     warnings: [BROWSER_PREVIEW_WARNING], duration: 0, pathLength: 0,
     samples: [{ time: 0, ...request.motion.start }], phases: [], deviceEvents: [], motionPaths: [],
   };
+  const blocks = 'backend' in request ? reversalBlocks(request.motion.operations) : undefined;
   if ('backend' in request) result.warnings!.push(...resolvedGeometryWarnings(request.motion));
   if (!pedro && project.routine.steps.some(step => step.type === 'spline')) {
     result.warnings!.push('Road Runner splines use sampled quintic geometry in the web preview. Arc length and marker placement are approximate; use the local app for the real Road Runner trajectory preview.');
@@ -105,21 +146,28 @@ export function compileBrowserMotion(project: Project): CompilationResult {
     result.samples.push(sample);
   };
   let trajectoryStart: number | undefined;
-  const finishTrajectory = () => {
-    if (trajectoryStart !== undefined) result.phases.push({ type: 'trajectory', startTime: trajectoryStart, endTime: last().time });
+  const finishTrajectory = (reversal = false) => {
+    if (trajectoryStart !== undefined) result.phases.push({ type: 'trajectory', startTime: trajectoryStart, endTime: last().time,
+      ...(reversal ? {stopAtEnd: 'reversal' as const} : {}) });
     trajectoryStart = undefined;
   };
   for (const [index, operation] of request.motion.operations.entries()) {
     const before = last(), startTime = before.time;
     if (operation.type === 'line' || operation.type === 'spline' || operation.type === 'bezier') {
       trajectoryStart ??= startTime;
-      const points = moveGeometry(operation, before);
+      const block = blocks?.get(index);
+      const points = moveGeometry(operation, before, Boolean(block));
       const speed = operation.speedLimit ?? request.motion.constraints.maxWheelVel;
       const times: number[] = [];
+      let previousDistance = block?.offset ?? 0;
       for (const point of points) {
         const previous = last();
-        const elapsed = Math.max(Math.hypot(point.x - previous.x, point.y - previous.y) / speed,
-          Math.abs(point.heading - previous.heading) / request.motion.constraints.maxAngVel);
+        const chord = Math.hypot(point.x - previous.x, point.y - previous.y);
+        const distance = (block?.offset ?? 0) + point.distance;
+        const elapsed = Math.max(chord / speed, Math.abs(point.heading - previous.heading) / request.motion.constraints.maxAngVel,
+          block?.startsAtRest ? timeFromRest(chord, previousDistance, distance, project.limits.maxProfileAccel) : 0,
+          block?.endsAtRest ? timeFromRest(chord, block.length - previousDistance, block.length - distance, -project.limits.minProfileAccel) : 0);
+        previousDistance = distance;
         if (elapsed > 0) append({ time: previous.time + elapsed, x: point.x, y: point.y, heading: point.heading });
         times.push(last().time);
       }
@@ -134,6 +182,10 @@ export function compileBrowserMotion(project: Project): CompilationResult {
       })) });
       for (const marker of [...(operation.markers ?? [])].sort((a, b) => a.progress - b.progress)) {
         result.deviceEvents!.push(markerEvent(marker, stepIndex, markerTime(points, times, marker.progress, startTime)));
+      }
+      if ('stopAtEnd' in operation && operation.stopAtEnd === 'reversal') {
+        last().targetSpeed = 0;
+        finishTrajectory(true);
       }
       continue;
     }

@@ -1,5 +1,6 @@
 import { configurationHash, projectHash, validateProject, type Project, type Pose, type Point } from '../project/index.ts';
 import { moveSpeedLimit, moveTravelLength } from '../project/timing.ts';
+import { pedroJoins } from '../geometry/curves.ts';
 import { pedroCurveControls } from '../geometry/markers.ts';
 import { headingDelta } from '../geometry/index.ts';
 import type { DeviceOperation } from './index.ts';
@@ -11,6 +12,7 @@ export type PedroMove = {
   controls: Point[];
   headingMode: 'constant' | 'linear' | 'tangent';
   speedLimit?: number;
+  stopAtEnd?: 'reversal';
   stepIndex?: number;
   markers?: NonNullable<Extract<Project['routine']['steps'][number], { type: 'line' }>['markers']>;
 };
@@ -75,6 +77,7 @@ export function resolvePedroProject(project: Project): PedroCompilationRequest {
   const errors = validateProject(project, 'preview').filter(issue => issue.severity === 'error');
   if (errors.length) throw new Error(errors.map(issue => `${issue.path} — ${issue.message}`).join('\n'));
   let previous = { ...project.routine.start };
+  const joins = pedroJoins(project.routine);
   const operations: PedroOperation[] = project.routine.steps.map((step, stepIndex) => {
     if (step.type === 'turn') {
       previous = { ...previous, heading: previous.heading + step.angle };
@@ -94,6 +97,7 @@ export function resolvePedroProject(project: Project): PedroCompilationRequest {
       moveTravelLength(start, step, project.exportTarget), project.limits.maxWheelVel);
     previous = { x: step.x, y: step.y, heading: endHeading };
     return { type: step.type === 'line' ? 'line' : 'bezier', start, end: { ...previous }, controls, headingMode, stepIndex,
+      ...(joins.get(stepIndex)?.reversal ? { stopAtEnd: 'reversal' as const } : {}),
       ...(speedLimit === undefined ? {} : { speedLimit }),
       ...(step.markers?.length ? { markers: step.markers.map(marker => ({ ...marker })) } : {}) };
   });

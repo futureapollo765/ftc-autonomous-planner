@@ -32,6 +32,8 @@ final class PlannerPedroLocalizer implements Localizer {
 
     interface YawSource {
         double radians();
+        /** SDK System.nanoTime() timestamp for the preceding radians() call; zero if unavailable. */
+        default long acquisitionNanos() { return 0; }
     }
 
     /** Immutable active sensor schema/calibration, captured once at INIT. */
@@ -105,7 +107,12 @@ final class PlannerPedroLocalizer implements Localizer {
     private final YawSource yawSource;
     private final LongSupplier clock;
     private final Calibration calibration;
-    private final int[] lastCounts;
+    private final int[] lastCounts, currentCounts;
+    // Stop the autonomous OpMode through its normal failure cleanup on sustained timestamped sensor loss.
+    private static final long MAX_STALE_IMU_NANOS = 250_000_000L;
+    private long encoderReadTime, readEndTime, sensorReadTime, imuStamp, lastYawStamp, lastKnownYawStamp;
+    private boolean advancedYawStamp;
+    private long sequence;
     private Pose pose;
     private MotionState state = MotionState.zero();
     private double lastYaw;
@@ -140,6 +147,7 @@ final class PlannerPedroLocalizer implements Localizer {
         this.clock = clock;
         this.calibration = calibration;
         lastCounts = new int[encoders.length];
+        currentCounts = new int[encoders.length];
         setPose(initialPose);
     }
 
@@ -187,16 +195,19 @@ final class PlannerPedroLocalizer implements Localizer {
         } catch (RuntimeException error) {
             throw sensorError("IMU '" + imuName + "' initialization", error);
         }
-        return new Sensors(sources, () -> {
-            try {
-                YawPitchRollAngles angles = imu.getRobotYawPitchRollAngles();
-                if (angles == null) throw new IllegalStateException("No orientation reading");
-                double value = angles.getYaw(AngleUnit.RADIANS);
-                if (!Double.isFinite(value)) throw new IllegalStateException("Nonfinite yaw");
-                return value;
-            } catch (RuntimeException error) {
-                throw sensorError("IMU '" + imuName + "' yaw", error);
+        return new Sensors(sources, new YawSource() {
+            private long acquisition;
+            @Override public double radians() {
+                try {
+                    YawPitchRollAngles angles = imu.getRobotYawPitchRollAngles();
+                    if (angles == null) throw new IllegalStateException("No orientation reading");
+                    acquisition = angles.getAcquisitionTime();
+                    return angles.getYaw(AngleUnit.RADIANS);
+                } catch (RuntimeException error) {
+                    throw sensorError("IMU '" + imuName + "' yaw", error);
+                }
             }
+            @Override public long acquisitionNanos() { return acquisition; }
         }, calibration);
     }
 
@@ -209,22 +220,49 @@ final class PlannerPedroLocalizer implements Localizer {
         return error instanceof OpModeManagerImpl.ForceStopException || error instanceof CancellationException;
     }
 
-    private double yaw() {
-        double value = yawSource.radians();
-        if (!Double.isFinite(value)) throw new IllegalStateException("Invalid/nonfinite IMU yaw");
-        return value;
+    private double readObservation() {
+        long start = clock.getAsLong();
+        for (int i = 0; i < encoders.length; i++) currentCounts[i] = encoders[i].position();
+        // The SDK supplies no acquisition stamp on getCurrentPosition(). Use the same encoder-read
+        // completion convention at INIT, START and every update, independent of later IMU read latency.
+        encoderReadTime = clock.getAsLong();
+        double heading = yawSource.radians();
+        imuStamp = yawSource.acquisitionNanos();
+        readEndTime = clock.getAsLong();
+        sensorReadTime = readEndTime - start;
+        advancedYawStamp = false;
+        if (!Double.isFinite(heading)) throw new IllegalStateException("Invalid/nonfinite IMU yaw");
+        return heading;
+    }
+
+    private boolean usableStamp() {
+        long age = imuAgeNanos();
+        // Some drivers never provide a timestamp. Once a driver has supplied one, a zero can
+        // also identify the SDK's identity-orientation fallback after an IMU retrieval failure.
+        return imuStamp == 0 ? lastKnownYawStamp == 0 : age >= 0 && age <= MAX_STALE_IMU_NANOS;
     }
 
     /** Capture the START observation without an encoder reset, power write, or pose jump. */
     void captureBaseline() {
-        int[] counts = readCounts();
-        double heading = yaw();
-        long now = clock.getAsLong();
-        System.arraycopy(counts, 0, lastCounts, 0, counts.length);
+        double heading = readObservation();
+        if (!usableStamp() || (imuStamp != 0 && lastKnownYawStamp != 0 && imuStamp < lastKnownYawStamp)) {
+            throw new IllegalStateException("No current IMU reading for the encoder baseline");
+        }
+        System.arraycopy(currentCounts, 0, lastCounts, 0, currentCounts.length);
         lastYaw = heading;
-        lastTime = now;
+        lastKnownYawStamp = lastYawStamp = imuStamp;
+        lastTime = encoderReadTime;
         state = MotionState.ofTwist(pose, Twist.zero());
     }
+
+    /** One increment per accepted velocity measurement. Baselines and held observations do not count. */
+    long observationSequence() { return sequence; }
+    long observationNanos() { return lastTime; }
+    long sensorReadNanos() { return sensorReadTime; }
+    long imuAcquisitionNanos() { return imuStamp; }
+    boolean imuTimestampAdvanced() { return advancedYawStamp; }
+    /** SDK stamp age at poll completion; -1 if unknown or inconsistent with the SDK's host clock. */
+    long imuAgeNanos() { return imuStamp == 0 || imuStamp > readEndTime ? -1 : readEndTime - imuStamp; }
 
     double totalHeading() { return totalHeading; }
     Pose poseEstimate() { return pose; }
@@ -240,21 +278,28 @@ final class PlannerPedroLocalizer implements Localizer {
     @Override public void reset() { setPose(Pose.zero()); }
 
     @Override public void update() {
-        long now = clock.getAsLong();
-        double dt = (now - lastTime) * 1e-9;
+        double heading = readObservation();
+        if (!usableStamp() || (imuStamp != 0 && lastKnownYawStamp != 0 && imuStamp <= lastKnownYawStamp)) {
+            // Hold pose AND velocity together. Raw pod travel during this gap may include rotation
+            // about an offset pod. Fuse its accumulated counts when a usable yaw becomes available.
+            if (readEndTime - lastTime > MAX_STALE_IMU_NANOS) {
+                throw new IllegalStateException("No current IMU observation for 250 ms");
+            }
+            return;
+        }
+        double dt = (encoderReadTime - lastTime) * 1e-9;
         if (dt <= 0) return;
-        int[] counts = readCounts();
-        double heading = yaw();
+        double yawDt = imuStamp != 0 && lastYawStamp != 0 ? (imuStamp - lastYawStamp) * 1e-9 : dt;
         double rotation = Math.atan2(Math.sin(heading - lastYaw), Math.cos(heading - lastYaw));
         double[] distances = new double[encoders.length];
         for (int i = 0; i < encoders.length; i++) {
-            int delta = counts[i] - lastCounts[i]; // int wrap preserves incremental encoder travel.
+            int delta = currentCounts[i] - lastCounts[i]; // int wrap preserves incremental encoder travel.
             distances[i] = calibration.distance(i, delta, encoders[i].direction());
         }
         double[] translation = calibration.translation(distances, rotation);
         double x = translation[0], y = translation[1];
         if (!Double.isFinite(x) || !Double.isFinite(y)) throw new IllegalStateException("Invalid encoder displacement");
-        double vx = x / dt, vy = y / dt, omega = rotation / dt;
+        double vx = x / dt, vy = y / dt, omega = rotation / yawDt;
         if (!Double.isFinite(vx) || !Double.isFinite(vy) || !Double.isFinite(omega)) {
             throw new IllegalStateException("Invalid localizer velocity");
         }
@@ -265,15 +310,15 @@ final class PlannerPedroLocalizer implements Localizer {
         pose = next;
         state = MotionState.ofTwist(pose, new Twist(vx, vy, omega));
         totalHeading = unwrappedHeading;
-        System.arraycopy(counts, 0, lastCounts, 0, counts.length);
+        System.arraycopy(currentCounts, 0, lastCounts, 0, currentCounts.length);
         lastYaw = heading;
-        lastTime = now;
-    }
-
-    private int[] readCounts() {
-        int[] counts = new int[encoders.length];
-        for (int i = 0; i < encoders.length; i++) counts[i] = encoders[i].position();
-        return counts;
+        lastYawStamp = imuStamp;
+        if (imuStamp != 0) {
+            advancedYawStamp = lastKnownYawStamp != 0;
+            lastKnownYawStamp = imuStamp;
+        }
+        lastTime = encoderReadTime;
+        sequence++;
     }
 
     private static void requirePose(Pose pose) {

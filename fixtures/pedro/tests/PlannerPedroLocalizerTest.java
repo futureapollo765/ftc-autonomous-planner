@@ -14,6 +14,7 @@ public class PlannerPedroLocalizerTest {
 
     private static final class Encoder implements PlannerPedroLocalizer.EncoderSource {
         int raw;
+        Runnable onRead;
         DcMotorSimple.Direction operationalDirection;
 
         Encoder(int direction) {
@@ -22,6 +23,7 @@ public class PlannerPedroLocalizerTest {
         }
 
         @Override public int position() {
+            if (onRead != null) onRead.run();
             return raw * (operationalDirection == DcMotorSimple.Direction.FORWARD ? 1 : -1);
         }
 
@@ -58,6 +60,112 @@ public class PlannerPedroLocalizerTest {
         // Synthetic scale: 100 encoder ticks = 10 inches, not a robot measurement.
         return new PlannerPedroLocalizer.Calibration(false, RAW_POLARITY,
                 new double[] {.1, .1, .1, .1}, lateral, null, null, null);
+    }
+
+    private static final long MS = 1_000_000L;
+
+    private static final class TimedRobot {
+        long now = 1000 * MS, stamp = now, encoderDelay = 4 * MS, imuDelay = 6 * MS;
+        double yaw;
+        final Encoder[] encoders = {new Encoder(1), new Encoder(1)};
+        final PlannerPedroLocalizer localizer;
+
+        TimedRobot() { this(true); }
+
+        TimedRobot(boolean timestamped) {
+            if (!timestamped) stamp = 0;
+            encoders[1].onRead = () -> now += encoderDelay;
+            PlannerPedroLocalizer.YawSource source = new PlannerPedroLocalizer.YawSource() {
+                @Override public double radians() { now += imuDelay; return yaw; }
+                @Override public long acquisitionNanos() { return stamp; }
+            };
+            localizer = new PlannerPedroLocalizer(encoders, source, () -> now,
+                    new PlannerPedroLocalizer.Calibration(true, new int[] {1, 1}, new double[] {.1, .1},
+                            1, new double[] {1, 0}, new double[] {0, 1}, new double[] {-2, 5}),
+                    Pose.zero());
+        }
+    }
+
+    @Test public void variableSensorLatencyUsesConsistentEncoderAndImuObservationIntervals() {
+        TimedRobot r = new TimedRobot();
+        assertEquals(1004 * MS, r.localizer.observationNanos());
+        assertEquals(10 * MS, r.localizer.sensorReadNanos());
+
+        r.now = 1020 * MS;
+        r.encoderDelay = 8 * MS;
+        r.imuDelay = 17 * MS;
+        r.stamp = 1030 * MS;
+        r.yaw = .2;
+        r.encoders[0].raw = 20; // 2.4 inches forward plus -0.4 from pod rotation
+        r.encoders[1].raw = 10; // 1.0 inch from pod rotation
+        r.localizer.update();
+        assertEquals(100, r.localizer.state().twist().vx, EPS); // 2.4 / .024 s
+        assertEquals(.2 / .030, r.localizer.state().twist().omega, EPS);
+        assertEquals(0, r.localizer.state().twist().vy, EPS);
+        assertEquals(25 * MS, r.localizer.sensorReadNanos());
+        assertEquals(15 * MS, r.localizer.imuAgeNanos());
+        assertEquals(1030 * MS, r.localizer.imuAcquisitionNanos());
+        assertEquals(1028 * MS, r.localizer.observationNanos());
+        assertEquals(1, r.localizer.observationSequence());
+        org.junit.Assert.assertTrue(r.localizer.imuTimestampAdvanced());
+    }
+
+    @Test public void repeatedAndOutOfOrderYawDoNotFeedAFalseStopOrAnOffsetPodVelocitySpike() {
+        TimedRobot r = new TimedRobot();
+        r.encoderDelay = r.imuDelay = 0;
+        r.now = r.stamp = 1024 * MS;
+        r.encoders[0].raw = 10;
+        r.localizer.update();
+        assertEquals(50, r.localizer.state().twist().vx, EPS);
+
+        r.now = 1034 * MS;
+        r.encoders[0].raw = 8;
+        r.encoders[1].raw = 5; // pod travel due to turning, before the matching yaw arrives
+        r.localizer.update();
+        r.now = 1044 * MS;
+        r.stamp = 1010 * MS;
+        r.yaw = -.8; // older yaw must not overwrite the latest accepted heading
+        r.localizer.update();
+        assertEquals(1, r.localizer.observationSequence());
+        assertEquals(50, r.localizer.state().twist().vx, EPS);
+        assertEquals(0, r.localizer.totalHeading(), EPS);
+        org.junit.Assert.assertFalse(r.localizer.imuTimestampAdvanced());
+
+        r.now = 1054 * MS;
+        r.stamp = 0; // The SDK can return an identity quaternion and zero stamp on read failure.
+        r.yaw = 0;
+        r.localizer.update();
+        assertEquals(1, r.localizer.observationSequence());
+
+        r.now = 1064 * MS;
+        r.stamp = 1054 * MS;
+        r.yaw = .2;
+        r.encoders[0].raw = 6;
+        r.encoders[1].raw = 10;
+        r.localizer.update();
+        assertPose(1, 0, .2, r.localizer.poseEstimate());
+        assertEquals(0, r.localizer.state().twist().vx, EPS);
+        assertEquals(0, r.localizer.state().twist().vy, EPS);
+        assertEquals(.2 / .030, r.localizer.state().twist().omega, EPS);
+        assertEquals(2, r.localizer.observationSequence());
+    }
+
+    @Test public void timestampUnavailableUsesHostClockAndPersistentKnownStalenessFailsClosed() {
+        TimedRobot r = new TimedRobot(false);
+        r.localizer.captureBaseline();
+        r.now += 20 * MS;
+        r.encoders[0].raw = 30;
+        r.localizer.update();
+        assertEquals(100, r.localizer.state().twist().vx, EPS); // 3 / .030 s
+        assertEquals(-1, r.localizer.imuAgeNanos());
+        assertEquals(1, r.localizer.observationSequence());
+        org.junit.Assert.assertFalse(r.localizer.imuTimestampAdvanced());
+
+        r.stamp = r.now;
+        r.localizer.captureBaseline();
+        r.now += 300 * MS;
+        assertThrows(IllegalStateException.class, () -> r.localizer.update());
+        assertEquals(1, r.localizer.observationSequence());
     }
 
     @Test public void forwardTravelDoesNotDoubleInvertReversedLeftMotors() {

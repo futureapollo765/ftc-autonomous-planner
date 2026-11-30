@@ -10,6 +10,7 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.math.Vector2D;
 import com.pedropathing.math.Velocity;
 import com.pedropathing.paths.AtomicPath;
+import com.pedropathing.paths.CompoundPath;
 import com.pedropathing.paths.Path;
 import com.pedropathing.paths.curves.Line;
 import com.pedropathing.paths.curves.bezier.BezierCurve;
@@ -533,6 +534,34 @@ public class PlannerForesightNoiseTest {
             assertEquals("The first coast after braking starts from actual stopped motion",
                     .5, algorithm.targetVelocity(), 1e-12);
         } finally { stop(follower, drive, motors); }
+    }
+
+    @Test public void nativePredictedBrakingCanSkipAConnectedReversalWhileASplitEndsWithBraking() {
+        Path incoming = straightPath(24);
+        Path outgoing = new AtomicPath(new Line(Vector2D.cartesian(0, 24), Vector2D.cartesian(0, 0)))
+                .constant(Math.PI / 2);
+        for (boolean split : new boolean[] {false, true}) {
+            Motors motors = new Motors();
+            CapturingMecanum drive = new CapturingMecanum(motors, true, 1);
+            SimulatedLocalizer localizer = new SimulatedLocalizer();
+            Follower follower = guardedFollower(localizer, drive);
+            Foresight algorithm = (Foresight) follower.algorithm();
+            try {
+                follower.follow(split ? incoming : new CompoundPath(incoming, outgoing));
+                localizer.observe(23, 0, 20, false);  // Still one inch short and moving toward the reversal.
+                assertTrue(incoming.getSegments().get(0).curve.closestParameter(Vector2D.cartesian(0, 23), 0)
+                        < 1.0 - algorithm.config.parametricTConstraint.get());
+                assertTrue(algorithm.getBrakeDisplacement(localizer.state().twist(), Math.PI / 2).y() > 1);
+                follower.update(DT);
+                assertEquals(20, follower.velocity().vy, 0);
+                if (split) {
+                    assertEquals("Incoming path retains its terminal segment", 0, follower.pathIndex());
+                    assertTrue("Native terminal braking engages", algorithm.isBraking());
+                } else {
+                    assertEquals("A connected path advances before arrival", 1, follower.pathIndex());
+                }
+            } finally { stop(follower, drive, motors); }
+        }
     }
 
     @Test public void longAllowedFastPathReachesUnityAtAllFourMotorEndpointsWithoutBenchRamp() {

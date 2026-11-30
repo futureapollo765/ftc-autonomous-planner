@@ -1,4 +1,5 @@
 import { displayDistance, storedDistance } from '../../../packages/geometry/index.ts';
+import { pedroJoins } from '../../../packages/geometry/curves.ts';
 import { moveSpeedLimit, moveTravelLength } from '../../../packages/project/timing.ts';
 import type { Project } from '../../../packages/project/index.ts';
 import { NumberInput, SelectInput } from './fields.tsx';
@@ -17,6 +18,7 @@ export function MoveTimingEditor({ project, index, change }: Props) {
   const unit = project.ui.distanceUnit;
   const limit = project.limits.maxWheelVel;
   const next = steps[index + 1];
+  const reversal = project.exportTarget === 'pedro-3.0' && pedroJoins(project.routine).get(index)?.reversal;
   const wait = next?.type === 'wait' ? next.seconds : 0;
   const path = `routine.steps.${index}.timing`;
   const previous = steps.slice(0, index).reverse().find(move => 'x' in move);
@@ -72,7 +74,9 @@ export function MoveTimingEditor({ project, index, change }: Props) {
         onChange={seconds => setTiming({ mode: 'duration', seconds })} />}
       <NumberInput label="Wait after arrival (s)" value={wait} onChange={setWait}
         path={next?.type === 'wait' ? `routine.steps.${index + 1}.seconds` : undefined}
-        hint="Adds or edits the following Wait step. Set to zero to continue through the waypoint." />
+        hint={reversal
+          ? 'Automatic reversal stop. The return begins once the robot settles. A positive wait adds dwell here.'
+          : 'Adds or edits the following Wait step. Set to zero to remove the dwell.'} />
     </div>
   </fieldset>;
 }

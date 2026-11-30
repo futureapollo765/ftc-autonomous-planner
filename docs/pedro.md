@@ -99,8 +99,14 @@ its incoming C2 and the following curve's outgoing C1 by the same amount.
 - **Tangent** points the robot along the curve's travel tangent. The starting
   robot heading should agree with that tangent to avoid a heading jump.
 
-Consecutive lines and curves export together as one `CompoundPath`, with
-Foresight path skipping enabled. A turn, wait or standalone device step separates
+Consecutive lines and curves normally export together as one `CompoundPath`.
+At a join with a travel direction change of 179° or more, the generator ends
+the incoming path and brakes. The return path starts after two fresh observations
+satisfy the endpoint pose and speed tolerances. A timeout aborts the route.
+An action exactly at the incoming endpoint runs after settling and before any
+action at the start of the return. These joins retain the drawn shape. For a
+rolling turn, move the Bézier handles to draw a finite-radius arc and check
+the preview. Smooth joins retain native Foresight path skipping. A turn, wait or standalone device step separates
 those path blocks. Device-action markers attached to moves leave the compound
 path intact and change outputs once while the follower continues. They use
 local geometric distance fractions and the follower's actual segment/curve
@@ -182,14 +188,14 @@ in this integration. Tune the follower on the actual robot.
 
 The desktop worker samples the actual Pedro curves and heading interpolators.
 It estimates playback time from dense distance/heading samples and nominal
-speed limits; it does not model acceleration, braking, motor saturation or
-tracking error. Output is marked `timing: "estimated"`. Some S-shaped curves
+speed limits. At reversal stops the preview estimates deceleration and restart
+from the project limits. Physical settling time depends on measurements on the robot. Output is marked `timing: "estimated"`. Some S-shaped curves
 have a materially different Pedro internal arc-length estimate; the worker
 warns and uses its dense sampling for playback distance. The internal length
 also influences the robot follower's remaining distance, braking and heading
 progression. Split curves with large discrepancies and verify them on the robot;
 the preview correction does not repair Pedro's runtime arc-length estimate.
-Stationary points and cusps are rejected before preview and export. Robot timing can
+Stationary tangents inside a single Bézier are rejected before preview and export. Robot timing can
 differ. [Worker details](../jvm/pedro-worker/README.md) describe the sampling and
 parity checks.
 
@@ -198,3 +204,30 @@ library, and Android compilation checks API compatibility. Neither establishes
 physical odometry accuracy, clearance, match timing or competition readiness.
 The BIOBUZZ schematic has no collision engine, and Pedro follows the authored
 path without automatically routing around obstacles.
+
+## Recording a turnaround
+
+Every completed active follower update records one sample in a 4,096-sample
+ring. After drive and mechanism cleanup, the OpMode writes the retained samples
+in order to `FIRST/data/planner-pedro-last.csv` on the controller. Copy this
+file before the next run. The Dashboard summarizes the loop interval and sensor
+read time about every 100 ms. The loop sleeps 10 ms after processing.
+
+Inspect the rows before, during and after the path index changes. Target and
+measured velocities are in fixed field X and Y (in/s). The target is Pedro’s
+signed target speed projected onto the current path tangent. Positive
+cross-track error puts the measured chassis left of the directed path. The
+CSV records translation and heading corrections before wheel limiting, the
+braking flag, and the four normalized wheel commands in FL/FR/BL/BR order.
+Wheel commands describe software output. The transition row distinguishes a
+mode change with no fresh correction calculation. NaN marks unavailable fields.
+
+Loop, odometry observation and IMU acquisition times use the host monotonic
+nanosecond clock. A zero IMU stamp or age of −1 indicates unavailable timing.
+An advancing SDK timestamp records a new acquisition and cannot establish the
+IMU chip’s internal refresh rate. Compare sensor-read durations and fused
+observation sequence changes against alternating wheel commands before adjusting
+gains. A driver that always reports zero uses encoder observations on the host
+clock. With a timestamp-capable IMU, repeated or missing samples accumulate
+encoder travel until the next coherent update. A sustained stale IMU (250 ms)
+faults the run and releases the outputs.

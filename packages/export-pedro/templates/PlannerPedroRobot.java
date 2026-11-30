@@ -127,6 +127,19 @@ public final class PlannerPedroRobot implements AutoCloseable {
     DrivePowers requestedDrivePowers() { return drive.requested; }
     DrivePowers appliedDrivePowers() { return drive.applied; }
     double targetSpeed() { return algorithm.targetVelocity(); }
+    void captureTrace(PlannerControlTrace trace, long loopStart, Follower.Mode previousMode) {
+        PlannerControlTrace.Frame frame = trace.next(loopStart);
+        frame.observation = localizer.observationNanos();
+        frame.sequence = localizer.observationSequence();
+        frame.readTime = localizer.sensorReadNanos();
+        frame.acquisition = localizer.imuAcquisitionNanos();
+        frame.imuAge = localizer.imuAgeNanos();
+        frame.advanced = localizer.imuTimestampAdvanced();
+        frame.braking = follower.following() && algorithm.isBraking();
+        frame.motion(follower, previousMode, algorithm.allocator.getTranslationalVector(),
+                algorithm.allocator.getHeadingPower(), algorithm.targetVelocity(), drive.requested);
+        System.arraycopy(drive.wheelPowers, 0, frame.wheels, 0, 4);
+    }
     double measuredTangentialSpeed() { return measuredTangentialSpeed(algorithm, follower); }
 
     static double measuredTangentialSpeed(Foresight algorithm, Follower follower) {

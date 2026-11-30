@@ -13,6 +13,8 @@ import com.qualcomm.robotcore.eventloop.opmode.OpModeManagerImpl;
 import com.qualcomm.robotcore.util.RobotLog;
 
 import java.util.concurrent.CancellationException;
+import java.io.IOException;
+import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 
 import static org.firstinspires.ftc.teamcode.ftcplan.PlannedPedroConfig.*;
 
@@ -23,6 +25,7 @@ public final class PlannedPedroAuto extends LinearOpMode {
     private PlannedDevices devices;
     private String phase = "INIT", error = "", operation = "Not started";
     private long lastTelemetry;
+    private PlannerControlTrace trace;
     private double timeoutSeconds, positionTolerance, headingTolerance, velocityTolerance;
     private double headingLinearBrake, headingQuadraticBrake;
     private double targetHeadingRadians;
@@ -36,6 +39,13 @@ public final class PlannedPedroAuto extends LinearOpMode {
             throw failure;
         } finally {
             closeHardware(primary);
+            if (trace != null && trace.count() > 0) {
+                try {
+                    trace.save(AppUtil.ROBOT_DATA_DIR);
+                } catch (IOException | SecurityException failure) {
+                    RobotLog.ee("PlannedPedroAuto", failure, "Could not save the local control trace");
+                }
+            }
         }
     }
 
@@ -44,12 +54,14 @@ public final class PlannedPedroAuto extends LinearOpMode {
         int[] kinds = null;
         double[] values = null;
         String[] deviceIds = null, commands = null;
+        boolean[] reversalStops = null;
         PlannedPedroRoute.Marker[][] markers = null;
         try {
             telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
             telemetry.setMsTransmissionInterval(100);
             try {
                 PlannedPedroConfig.validate();
+                trace = new PlannerControlTrace(4096);
                 timeoutSeconds = PATH_TIMEOUT_SECONDS;
                 positionTolerance = POSITION_TOLERANCE;
                 headingTolerance = HEADING_TOLERANCE;
@@ -64,8 +76,9 @@ public final class PlannedPedroAuto extends LinearOpMode {
                 values = PlannedPedroRoute.values();
                 deviceIds = PlannedPedroRoute.deviceIds();
                 commands = PlannedPedroRoute.commands();
+                reversalStops = PlannedPedroRoute.reversalStops();
                 markers = PlannedPedroRoute.markers();
-                validateExport(paths, kinds, values, deviceIds, commands, markers);
+                validateExport(paths, kinds, values, deviceIds, commands, markers, reversalStops);
                 phase = "READY";
             } catch (RuntimeException failure) {
                 if (isStopSignal(failure)) throw failure;
@@ -99,32 +112,50 @@ public final class PlannedPedroAuto extends LinearOpMode {
             devices.start();
             robot.localizer.captureBaseline();
             int pathIndex = 0;
+            Pose reversalHold = null;
             for (int i = 0; i < kinds.length && running(); i++) {
                 operation = "Operation " + (i + 1) + " / " + kinds.length;
+                trace.operation(i, reversalHold != null ? pathIndex - 1 : -1);
                 if (kinds[i] == 0) {
                     Path path = paths[pathIndex];
+                    if (reversalHold != null) {
+                        confirmReversalHold(reversalHold);
+                        reversalHold = null;
+                    }
+                    trace.operation(i, pathIndex);
+                    boolean reversal = reversalStops[pathIndex];
                     PlannedPedroRoute.MarkerCursor cursor =
-                            new PlannedPedroRoute.MarkerCursor(path, markers[pathIndex++]);
+                            new PlannedPedroRoute.MarkerCursor(path, markers[pathIndex++], reversal);
                     if (!running()) break;
                     robot.beginPath(); // Holding a pose during a previous wait cannot precharge the next path.
                     robot.follower.follow(path);
                     double started = seconds();
                     cursor.advance(0, 0, this::running,
                             marker -> devices.apply(marker.deviceId, marker.command, marker.value));
+                    int settledObservations = 0;
                     do {
+                        long previousObservation = robot.localizer.observationSequence();
                         tick(robot.follower);
                         if (!running()) break;
                         checkTimeout(started);
                         cursor.advance(robot.follower.pathIndex(), robot.follower.parametricCompletion(),
                                 this::running, marker -> devices.apply(marker.deviceId, marker.command, marker.value));
-                    } while (running() && (robot.follower.isBusy() || !settled(robot.follower, path.endPose())));
-                    if (running()) verifyEndpoint(robot.follower, path.endPose());
+                        settledObservations = countSettled(path.endPose(), settledObservations, previousObservation, reversal);
+                    } while (running() && settledObservations < (reversal ? 2 : 1));
+                    if (running()) {
+                        verifyEndpoint(robot.follower, path.endPose());
+                        if (reversal) cursor.releaseEndpoint(this::running,
+                                marker -> devices.apply(marker.deviceId, marker.command, marker.value));
+                        if (reversal && i + 1 < kinds.length && kinds[i + 1] != 0) reversalHold = path.endPose();
+                    }
                 } else if (kinds[i] == 1) {
+                    reversalHold = null;
                     turn(values[i]);
                 } else if (kinds[i] == 2) {
                     if (!running()) break;
-                    targetHeadingRadians = robot.follower.pose().heading();
-                    robot.follower.hold(robot.follower.pose());
+                    Pose held = reversalHold != null ? reversalHold : robot.follower.pose();
+                    targetHeadingRadians = held.heading();
+                    robot.follower.hold(held);
                     double until = seconds() + values[i];
                     while (running() && seconds() < until) tick(robot.follower);
                 } else if (kinds[i] == 3) {
@@ -160,8 +191,11 @@ public final class PlannedPedroAuto extends LinearOpMode {
 
     private void tick(Follower follower) {
         if (!running()) return;
+        long loopStart = System.nanoTime();
+        Follower.Mode previousMode = follower.mode();
         follower.update();
         if (!running()) return;
+        robot.captureTrace(trace, loopStart, previousMode);
         targetHeadingRadians = diagnosticTargetHeading(follower, targetHeadingRadians);
         publishTelemetry(false);
         sleep(10);
@@ -201,6 +235,28 @@ public final class PlannedPedroAuto extends LinearOpMode {
         if (running()) verifyEndpoint(robot.follower, end);
     }
 
+    // One quantized zero or repeated IMU poll cannot release a reversal.
+    private int countSettled(Pose endpoint, int count, long previousObservation, boolean requireFresh) {
+        if (robot.follower.isBusy() || !settled(robot.follower, endpoint)) return 0;
+        return !requireFresh || robot.localizer.observationSequence() != previousObservation ? count + 1 : count;
+    }
+
+    private void confirmReversalHold(Pose endpoint) {
+        // A mechanism or dwell between the two paths can move the robot after its original arrival.
+        if (!running()) return;
+        targetHeadingRadians = endpoint.heading();
+        robot.follower.hold(endpoint);
+        double started = seconds();
+        int count = 0;
+        while (running() && count < 2) {
+            long previousObservation = robot.localizer.observationSequence();
+            tick(robot.follower);
+            if (!running()) return;
+            checkTimeout(started);
+            count = countSettled(endpoint, count, previousObservation, true);
+        }
+    }
+
     private boolean settled(Follower follower, Pose expected) {
         Pose actual = follower.pose();
         double headingError = Math.atan2(Math.sin(expected.heading() - actual.heading()),
@@ -221,9 +277,11 @@ public final class PlannedPedroAuto extends LinearOpMode {
     }
 
     private static void validateExport(Path[] paths, int[] kinds, double[] values,
-                                       String[] ids, String[] commands, PlannedPedroRoute.Marker[][] markers) {
+                                       String[] ids, String[] commands, PlannedPedroRoute.Marker[][] markers,
+                                       boolean[] reversalStops) {
         if (paths == null || kinds == null || values == null || ids == null || commands == null
-                || markers == null || values.length != kinds.length || ids.length != kinds.length
+                || markers == null || reversalStops == null || reversalStops.length != paths.length
+                || values.length != kinds.length || ids.length != kinds.length
                 || commands.length != kinds.length || markers.length != paths.length) {
             throw new IllegalArgumentException("Exported route arrays do not match");
         }
@@ -336,6 +394,8 @@ public final class PlannedPedroAuto extends LinearOpMode {
             }
             telemetry.addData("Peak motor command / permitted cap", "%.4f / %.4f", peakPower, MAX_DRIVE_POWER);
             if ("RUNNING".equals(phase)) {
+                telemetry.addData("Loop interval / sensor reads (ms)", "%.2f / %.2f",
+                        trace.intervalMillis(), robot.localizer.sensorReadNanos() * 1e-6);
                 telemetry.addData("Follower mode / busy / segment / progress", "%s / %s / %d / %.3f",
                         robot.follower.mode(), robot.follower.isBusy(), robot.follower.pathIndex(),
                         robot.follower.parametricCompletion());

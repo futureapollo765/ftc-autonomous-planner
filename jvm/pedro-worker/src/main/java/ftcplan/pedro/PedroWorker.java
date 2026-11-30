@@ -29,9 +29,9 @@ public final class PedroWorker {
     private static final int MAX_SAMPLES = 250_000;
 
     static final class Point { double x, y, heading; }
-    static final class Constraints { double maxWheelVel, maxAngVel; }
+    static final class Constraints { double maxWheelVel, maxAngVel, minProfileAccel, maxProfileAccel; }
     static final class Operation {
-        String type, headingMode, deviceId, command;
+        String type, headingMode, deviceId, command, stopAtEnd;
         Point start, end;
         Point[] controls;
         double angle, seconds;
@@ -69,12 +69,13 @@ public final class PedroWorker {
     static final class Request { String backend, projectRevision, configurationRevision; Motion motion; }
     static final class Sample {
         double time, x, y, heading;
+        Double targetSpeed;
         Sample(double time, double x, double y, double heading) {
             this.time = time; this.x = x; this.y = y; this.heading = heading;
         }
     }
     static final class Phase {
-        String type;
+        String type, stopAtEnd;
         double startTime, endTime;
         Phase(String type, double startTime, double endTime) {
             this.type = type; this.startTime = startTime; this.endTime = endTime;
@@ -106,6 +107,7 @@ public final class PedroWorker {
     }
     static final class Segment {
         int kind;
+        boolean endsAtReversal;
         double value;
         Path path;
         DeviceEvent device;
@@ -169,7 +171,12 @@ public final class PedroWorker {
             switch (operation.type) {
                 case "line": case "bezier":
                     moves.add(new Move(operation.stepIndex == null ? operationIndex : operation.stepIndex, path(operation), operation.markers,
-                            operation.speedLimit == null ? motion.constraints.maxWheelVel : Math.min(motion.constraints.maxWheelVel, operation.speedLimit))); break;
+                            operation.speedLimit == null ? motion.constraints.maxWheelVel : Math.min(motion.constraints.maxWheelVel, operation.speedLimit)));
+                    if ("reversal".equals(operation.stopAtEnd)) {
+                        flush(segments, moves);
+                        segments.get(segments.size() - 1).endsAtReversal = true;
+                    }
+                    break;
                 case "turn":
                     flush(segments, moves);
                     finite(operation.angle, "Turn angle");
@@ -248,7 +255,13 @@ public final class PedroWorker {
         return times.get(times.size() - 1);
     }
 
-    private static void samplePath(Result result, Segment routeSegment, Constraints constraints) {
+    // Time for a sampled chord under v² = 2ad, where distances are measured from a required stop.
+    private static double timeFromRest(double distance, double from, double to, double acceleration) {
+        if (distance <= 0) return 0;
+        return 2 * distance / (Math.sqrt(2 * acceleration * Math.max(0, from)) + Math.sqrt(2 * acceleration * Math.max(0, to)));
+    }
+
+    private static void samplePath(Result result, Segment routeSegment, Constraints constraints, boolean startsAtReversal) {
         Path path = routeSegment.path;
         double initialLength = result.pathLength;
         Pose initial = path.get(0.0);
@@ -272,6 +285,15 @@ public final class PedroWorker {
         Vector2D previousTangent = null;
         List<Double> parameters = new ArrayList<>(parameters(path));
         List<Double> times = new ArrayList<>();
+        double blockLength = 0, traveled = 0;
+        if (routeSegment.endsAtReversal) {
+            Pose previous = initial;
+            for (double parameter : parameters) {
+                Pose current = path.get(parameter);
+                blockLength += Math.hypot(current.x() - previous.x(), current.y() - previous.y());
+                previous = current;
+            }
+        }
         int childIndex = 0;
         List<Piecewise.Segment<Path>> children = ((CompoundPath) path).segments();
         double previousParameter = 0;
@@ -287,6 +309,10 @@ public final class PedroWorker {
             double distance = Math.hypot(point.x() - previous.x, point.y() - previous.y);
             double headingDelta = Angle.error(previous.heading, point.heading());
             double elapsed = Math.max(distance / speedLimit, Math.abs(headingDelta) / constraints.maxAngVel);
+            double nextDistance = traveled + distance;
+            if (startsAtReversal) elapsed = Math.max(elapsed, timeFromRest(distance, traveled, nextDistance, constraints.maxProfileAccel));
+            if (routeSegment.endsAtReversal) elapsed = Math.max(elapsed, timeFromRest(distance, blockLength - traveled, blockLength - nextDistance, -constraints.minProfileAccel));
+            traveled = nextDistance;
             if (elapsed > 0) {
                 add(result, new Sample(previous.time + elapsed, point.x(), point.y(), previous.heading + headingDelta));
                 result.pathLength += distance;
@@ -344,11 +370,12 @@ public final class PedroWorker {
         result.configurationRevision = request.configurationRevision;
         Point start = request.motion.start;
         add(result, new Sample(0, start.x, start.y, start.heading));
+        boolean startsAtReversal = false;
         for (Segment segment : segments) {
             Sample initial = last(result);
             double startTime = initial.time;
             if (segment.kind == 0) {
-                samplePath(result, segment, constraints);
+                samplePath(result, segment, constraints, startsAtReversal);
             } else if (segment.kind == 1) {
                 double duration = Math.abs(segment.value) / constraints.maxAngVel;
                 finite(duration, "Turn duration");
@@ -358,11 +385,20 @@ public final class PedroWorker {
                     add(result, new Sample(startTime + fraction * duration, initial.x, initial.y, initial.heading + fraction * segment.value));
                 }
             } else if (segment.kind == 2) {
-                add(result, new Sample(startTime + segment.value, initial.x, initial.y, initial.heading));
+                Sample hold = new Sample(startTime + segment.value, initial.x, initial.y, initial.heading);
+                if (startsAtReversal) hold.targetSpeed = 0.0;
+                add(result, hold);
             } else if (segment.kind == 3) {
                 result.deviceEvents.add(new DeviceEvent(startTime, segment.device.deviceId, segment.device.command, segment.device.value));
             }
-            result.phases.add(new Phase(segment.kind == 0 ? "trajectory" : segment.kind == 1 ? "turn" : segment.kind == 2 ? "wait" : "device", startTime, last(result).time));
+            Phase phase = new Phase(segment.kind == 0 ? "trajectory" : segment.kind == 1 ? "turn" : segment.kind == 2 ? "wait" : "device", startTime, last(result).time);
+            if (segment.endsAtReversal) {
+                last(result).targetSpeed = 0.0;
+                phase.stopAtEnd = "reversal";
+            }
+            result.phases.add(phase);
+            if (segment.kind == 0) startsAtReversal = segment.endsAtReversal;
+            else if (segment.kind == 1) startsAtReversal = false;
         }
         result.duration = last(result).time;
         // List.sort is stable: ties retain routine order and each marker's authored order.
@@ -382,9 +418,15 @@ public final class PedroWorker {
         boolean timed = java.util.Arrays.stream(request.motion.operations).anyMatch(operation -> operation.speedLimit != null);
         Path[] paths = timed ? (Path[]) route.getMethod("paths", ConfigVar.class).invoke(null, velocityLimit)
                 : (Path[]) route.getMethod("paths").invoke(null);
+        boolean[] stops;
+        try {
+            stops = (boolean[]) route.getMethod("reversalStops").invoke(null);
+        } catch (NoSuchMethodException earlierExport) {
+            stops = new boolean[paths.length];
+        }
         int[][] steps = (int[][]) route.getMethod("stepIndices").invoke(null);
         Object[][] markers = (Object[][]) route.getMethod("markers").invoke(null);
-        if (steps.length != paths.length || markers.length != paths.length) throw new IllegalStateException("Generated path metadata differs in length");
+        if (stops.length != paths.length || steps.length != paths.length || markers.length != paths.length) throw new IllegalStateException("Generated path metadata differs in length");
         int[] kinds = (int[]) route.getMethod("kinds").invoke(null);
         double[] values = (double[]) route.getMethod("values").invoke(null);
         if (kinds.length != values.length) throw new IllegalStateException("Generated route arrays differ in length");
@@ -434,7 +476,9 @@ public final class PedroWorker {
                 tracker.release();
                 if (velocityLimit.get() != request.motion.constraints.maxWheelVel) throw new IllegalStateException("Generated speed modifier did not restore the global limit");
                 verifyCursor(path, markers[nextPath], moves);
-                plan.add(new Segment(path, moves)); nextPath++;
+                Segment segment = new Segment(path, moves);
+                segment.endsAtReversal = stops[nextPath++];
+                plan.add(segment);
             }
             else if (kinds[i] == 1 || kinds[i] == 2) plan.add(new Segment(kinds[i], values[i]));
             else if (kinds[i] == 3) plan.add(new Segment(new DeviceEvent(0, deviceIds[i], commands[i], values[i])));
@@ -496,7 +540,7 @@ public final class PedroWorker {
         }
         for (int i = 0; i < expected.phases.size(); i++) {
             Phase a = expected.phases.get(i), b = actual.phases.get(i);
-            if (!a.type.equals(b.type) || Math.abs(a.startTime - b.startTime) > 1e-8
+            if (!a.type.equals(b.type) || !Objects.equals(a.stopAtEnd, b.stopAtEnd) || Math.abs(a.startTime - b.startTime) > 1e-8
                     || Math.abs(a.endTime - b.endTime) > 1e-8) {
                 throw new IllegalStateException("Generated route differs in operation sequence");
             }

@@ -9,7 +9,7 @@ import {
 import type { Calibration, PedroCalibration, Point, Project } from './schema.ts'
 import { moveTravelLength, moveSpeedLimit } from './timing.ts'
 import { pedroCurveControls } from '../geometry/markers.ts'
-import { cubicStationaryParameter } from '../geometry/curves.ts'
+import { cubicStationaryParameter, pedroJoins, pedroJoinNotice } from '../geometry/curves.ts'
 import { validateDevices } from './devices.ts'
 
 export * from './schema.ts'
@@ -359,18 +359,14 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
   let hasTimedMove = false
   const watchdog = pedro && routine.steps.some(step => 'timing' in step && step.timing)
     ? project.pedroCalibration?.pathTimeoutSeconds : null
-  let lastTravelTangent: number | undefined
+  const joins = pedro ? pedroJoins(routine) : undefined
   routine.steps.forEach((step, i) => {
     const path = `routine.steps.${i}`
-    if ('x' in step && pedro) {
-      const incoming = step.type === 'bezier' ? Math.atan2(step.control1.y-position.y,step.control1.x-position.x)
-        : step.type === 'spline' ? step.startTangent : Math.atan2(step.y-position.y,step.x-position.x)
-      if (lastTravelTangent !== undefined && Math.abs(Math.atan2(Math.sin(incoming-lastTravelTangent),Math.cos(incoming-lastTravelTangent))) > 0.05) {
-        add(path, 'Adjacent path tangents differ. Adjust curve handles or use Smooth join for a smoother transition.', 'warning')
-      }
-      lastTravelTangent = step.type === 'bezier' ? Math.atan2(step.y-step.control2.y,step.x-step.control2.x)
-        : step.type === 'spline' ? step.endTangent : incoming
-    } else if (!('x' in step)) lastTravelTangent = undefined
+    const join = joins?.get(i)
+    if (join) {
+      const notice = pedroJoinNotice(join)
+      if (notice) add(`routine.steps.${join.outgoingIndex}`, notice, 'warning')
+    }
     switch (step.type) {
       case 'bezier':
         if (!pedro) compatible(path, 'Bezier control points require the Pedro backend.')
@@ -407,7 +403,7 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
             hasTimedMove ||= Boolean(setting)
             blockSeconds += length / moveSpeedLimit(setting, length, limits.maxWheelVel)
             const next = routine.steps[i + 1]
-            if (!next || !('x' in next)) {
+            if (!next || !('x' in next) || joins?.get(i)?.reversal) {
               if (hasTimedMove && blockSeconds >= watchdog) {
                 add(path, 'Nominal travel time reaches the motion block timeout. Increase the timeout or shorten the scheduled travel time.', 'warning')
               }

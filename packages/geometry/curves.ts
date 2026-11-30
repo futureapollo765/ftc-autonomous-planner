@@ -1,3 +1,4 @@
+import { headingDelta } from './index.ts';
 import type { Project, Point } from '../project/schema.ts';
 
 export const CURVE_INTERVALS = 256;
@@ -84,6 +85,63 @@ export function cubicStationaryParameter(start: Point, control1: Point, control2
   const candidates = cubicRootsInsideUnitInterval([2 * dot(a, a), 3 * dot(a, b), dot(b, b) + 2 * dot(a, c), dot(b, c)]);
   const tolerance = Math.max(1e-8, 1e-6 / worldScale / controlScale);
   return candidates.find(t => Math.hypot((a.x * t + b.x) * t + c.x, (a.y * t + b.y) * t + c.y) <= tolerance);
+}
+
+export interface PedroJoin {
+  incomingIndex: number;
+  outgoingIndex: number;
+  position: Point;
+  travelChange: number;
+  headingChange: number;
+  reversal: boolean;
+}
+
+/** Compare one-sided travel tangents independently of the commanded chassis heading. */
+export function pedroJoins(routine: Project['routine']): Map<number, PedroJoin> {
+  const joins = new Map<number, PedroJoin>();
+  let start: Point = routine.start, heading = routine.start.heading;
+  let previous: { index: number; tangent: number } | undefined;
+  routine.steps.forEach((step, index) => {
+    if (!('x' in step)) {
+      if (step.type === 'turn') {
+        heading += step.angle;
+        previous = undefined;
+      }
+      return;
+    }
+    const line = Math.atan2(step.y - start.y, step.x - start.x);
+    const incoming = step.type === 'bezier' ? Math.atan2(step.control1.y - start.y, step.control1.x - start.x)
+      : step.type === 'spline' ? step.startTangent : line;
+    const outgoing = step.type === 'bezier' ? Math.atan2(step.y - step.control2.y, step.x - step.control2.x)
+      : step.type === 'spline' ? step.endTangent : line;
+    const tangentHeading = step.type === 'bezier' && step.headingMode === 'tangent';
+    if (previous) {
+      const travelChange = Math.abs(headingDelta(previous.tangent, incoming));
+      // A one-degree tolerance accommodates handles placed or rounded in the field editor.
+      const reversal = travelChange >= Math.PI * 179 / 180;
+      // Holds and mechanism commands preserve the physical reversal, even when the two
+      // drives already form separate blocks. Ordinary turn-at-rest corners need no warning.
+      if (reversal || previous.index + 1 === index) {
+        joins.set(previous.index, {incomingIndex: previous.index, outgoingIndex: index, position: start, travelChange,
+          headingChange: tangentHeading ? headingDelta(heading, incoming) : 0, reversal});
+      }
+    }
+    previous = {index, tangent: outgoing};
+    if (tangentHeading) heading = outgoing;
+    else if (step.type === 'bezier' && step.headingMode === 'linear') heading = step.endHeading ?? heading;
+    start = step;
+  });
+  return joins;
+}
+
+export function pedroJoinNotice(join: PedroJoin): string | undefined {
+  const angle = (radians: number) => Number((radians * 180 / Math.PI).toFixed(2));
+  const { x, y } = join.position;
+  const location = `Steps ${join.incomingIndex + 1} → ${join.outgoingIndex + 1} at (${Number(x.toFixed(3))}, ${Number(y.toFixed(3))}) in`;
+  const changes = `Travel changes ${angle(join.travelChange)}°, chassis heading changes ${angle(join.headingChange)}°.`;
+  if (join.reversal) return `${location}. ${changes} Pedro brakes and settles before the return leg. For a rolling turn, reshape the curves to join along a common tangent.`;
+  if (join.travelChange > 0.05) return `${location}. ${changes} Adjacent path tangents differ. Adjust curve handles or use Smooth join for a smoother transition.`;
+  if (Math.abs(join.headingChange) > 1e-5) return `${location}. ${changes} Neighboring paths have a heading discontinuity. Align their heading modes or insert a turn.`;
 }
 
 export function moveRoutePoint(project: Project, index: number, x: number, y: number) {

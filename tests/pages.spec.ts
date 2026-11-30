@@ -175,3 +175,22 @@ test('edits individual move speeds, travel targets and waypoint waits in the pub
   expect(restored.routine.steps[0]).toEqual(project.routine.steps[0]);
   expect(restored.routine.steps).toHaveLength(2);
 });
+
+test('Pages explains the reversal and exports a stop between the two native paths', async ({page}) => {
+  const project = pedroExampleProject();
+  project.routine = {start: {x: 0, y: 0, heading: 0}, steps: [
+    {type: 'line', x: 12, y: 0}, {type: 'line', x: 28, y: 0}, {type: 'line', x: 18, y: 0},
+  ]};
+  await page.goto('./');
+  await page.getByLabel('Load project file').setInputFiles({
+    name: 'return.ftcplan.json', mimeType: 'application/json', buffer: Buffer.from(serializeProject(project)),
+  });
+  await page.locator('.problems-toggle').click();
+  await expect(page.locator('.problem-message').filter({hasText: /Steps 2 → 3.*180°.*0°.*brakes and settles/}).first()).toBeVisible();
+  const zip = unzipSync(await download(page, 'Export Java ↗'));
+  const motion = JSON.parse(strFromU8(zip['resolved-motion.json']));
+  expect(motion.motion.operations.map((step: {stopAtEnd?: string}) => step.stopAtEnd)).toEqual([undefined,'reversal',undefined]);
+  const route = Object.keys(zip).find(path => path.endsWith('/PlannedPedroRoute.java'))!;
+  expect(strFromU8(zip[route])).toContain('new boolean[]{true, false}');
+  expect(Object.keys(zip).some(path => path.endsWith('/PlannerControlTrace.java'))).toBe(true);
+});

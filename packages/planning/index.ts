@@ -8,7 +8,7 @@ import {
   type PathMarker,
 } from "../project/index.ts";
 
-export type Sample = { time: number; x: number; y: number; heading: number };
+export type Sample = { time: number; x: number; y: number; heading: number; targetSpeed?: number };
 export type DeviceOperation = {
   type: "device";
   deviceId: string;
@@ -49,6 +49,7 @@ export type MotionPhase = {
   type: "trajectory" | "turn" | "wait" | "device";
   startTime: number;
   endTime: number;
+  stopAtEnd?: "reversal";
 };
 export type CompilationResult = {
   projectRevision: string;
@@ -124,7 +125,7 @@ export function poseAt(samples: Sample[], time: number): Sample | undefined {
   if (!samples.length) return undefined;
   const index = samples.findIndex((point) => point.time >= time);
   if (index === -1) return samples[samples.length - 1];
-  if (index === 0) return samples[0];
+  if (index === 0 || time === samples[index].time) return samples[index];
   const a = samples[index - 1],
     b = samples[index];
   const fraction = b.time === a.time ? 1 : (time - a.time) / (b.time - a.time);

@@ -43,6 +43,7 @@ export function generatePedroRoute(motion: ResolvedPedroMotion): string {
   const values: number[] = [];
   const deviceIds: string[] = [];
   const commands: string[] = [];
+  const reversalStops: boolean[] = [];
   const markerGroups: string[] = [];
   const stepGroups: string[] = [];
   const addOperation = (kind: number, value: number, deviceId = '', command = '') => {
@@ -51,9 +52,10 @@ export function generatePedroRoute(motion: ResolvedPedroMotion): string {
   let connected: string[] = [];
   let connectedSteps: number[] = [];
   let connectedMarkers: string[] = [];
-  const flush = () => {
+  const flush = (reversal = false) => {
     if (!connected.length) return;
     paths.push(`new CompoundPath(\n            ${connected.join(',\n            ')}\n        )`);
+    reversalStops.push(reversal);
     markerGroups.push(`new Marker[]{${connectedMarkers.join(', ')}}`);
     stepGroups.push(`new int[]{${connectedSteps.join(', ')}}`);
     connected = [];
@@ -68,6 +70,7 @@ export function generatePedroRoute(motion: ResolvedPedroMotion): string {
       for (const marker of [...(operation.markers ?? [])].sort((a, b) => a.progress - b.progress)) {
         connectedMarkers.push(`new Marker(${JSON.stringify(marker.id)}, ${stepIndex}, ${segmentIndex}, ${number(marker.progress)}, ${JSON.stringify(marker.deviceId)}, ${JSON.stringify(marker.command)}, ${number(marker.value ?? 0)})`);
       }
+      if (operation.stopAtEnd === 'reversal') flush(true);
     }
     else if (operation.type === 'turn' || operation.type === 'wait') {
       flush();
@@ -87,7 +90,7 @@ import com.pedropathing.paths.Path;
 import com.pedropathing.paths.AtomicPath;
 import com.pedropathing.paths.CompoundPath;
 
-// Centered planner coordinates, inches and radians. Adjacent moves share a CompoundPath.
+// Centered planner coordinates, inches and radians. Each CompoundPath ends before an intentional reversal.
 public final class PlannedPedroRoute {
     private PlannedPedroRoute() {}
     public static Pose startPose() { return new Pose(${number(motion.start.x)}, ${number(motion.start.y)}, ${number(motion.start.heading)}); }
@@ -100,6 +103,7 @@ ${timingMethods}    public static Path[] paths(${speedArgument}) { return new Pa
     public static String[] deviceIds() { return new String[]{${deviceIds.map(value => JSON.stringify(value)).join(', ')}}; }
     public static String[] commands() { return new String[]{${commands.map(value => JSON.stringify(value)).join(', ')}}; }
     public static int[][] stepIndices() { return new int[][]{${stepGroups.join(', ')}}; }
+    public static boolean[] reversalStops() { return new boolean[]{${reversalStops.join(', ')}}; }
     public static Marker[][] markers() { return new Marker[][]{${markerGroups.join(', ')}}; }
 ${markerRuntime}
 }
@@ -163,7 +167,7 @@ function generateConfiguration(project: Project, template: string): string {
 
 export const pedroTemplateNames = [
   'PlannedPedroAuto', 'PlannedPedroConfig', 'PlannerPedroRobot', 'PlannerPedroLocalizer',
-  'PlannerForesight', 'PlannerDriveRamp', 'PlannerHeadingControl', 'PlannerHeadingSettling', 'PlannerHardwareLookup',
+  'PlannerForesight', 'PlannerDriveRamp', 'PlannerHeadingControl', 'PlannerHeadingSettling', 'PlannerHardwareLookup', 'PlannerControlTrace',
   'ForesightHardwareFingerprint', 'ForesightCalibration', 'PlannerSensorCheck',
 ] as const;
 export type PedroTemplateName = typeof pedroTemplateNames[number];
@@ -236,11 +240,17 @@ ${tracking ? 'Active tracking encoders, in configuration order:\n\n' + podWiring
 2. Place the configured chassis origin at (${start.x}, ${start.y}) inches and heading ${start.heading} radians. Select **FTC Planner Pedro Autonomous** and INIT. Check the profile source, selected/effective heading gain, sensor configuration and power cap before START. Initialization faults remain visible on the Driver Station. Correct the fault, then STOP and INIT again.
 3. Test at the exported wheel power cap (${runtime.maxDrivePower}). STOP if heading oscillates. During motion, Driver Station and Dashboard report target/measured speed, heading/error, path progress, path speed fraction and acceleration, commanded components and actual SDK wheel commands at about 10 Hz. If substantial commanded power produces no motion, stop and check voltage, wiring and mechanics.
 
+## Control trace
+
+Every active follower update records a sample in memory. After motor and mechanism cleanup, the latest 4,096 samples are written to **FIRST/data/planner-pedro-last.csv** on the controller. Copy the CSV before the next run. Compare the signed target and measured velocities on the same field X or Y axis through a turnaround. Target velocity is projected onto the current path tangent. The CSV includes loop start and interval, sensor-read duration, fused observation sequence, SDK IMU acquisition time and age, path and segment, signed cross-track error, translation and heading corrections, braking and four commanded wheel powers. Times ending in _ns are monotonic nanoseconds. An unavailable IMU timestamp is 0, an unknown age is −1, and NaN marks an inapplicable control value. Dashboard updates every 100 ms. The 10 ms control-loop sleep follows sensor reads and processing.
+
+Timestamped IMU samples that repeat retain the last coherent motion estimate. Encoders accumulate until a new observation. A sustained stale timestamp faults after 250 ms. Drivers that never supply timestamps integrate using the host clock. The acquisition timestamp describes the SDK observation and does not establish the sensor chip’s internal refresh rate.
+
 ## Motion and mechanisms
 
 Field coordinates are centered, in inches. Heading is counterclockwise from field +X. The robot body axes are +X forward and +Y left. The IMU mount uses the configured cardinal axes or SDK intrinsic ZYX angles in degrees.
 
-Adjacent moves share a Pedro CompoundPath. A move's speed or nominal travel time, when set, supplies a native Foresight velocity constraint for that segment. Duration uses sampled arc length divided by requested seconds and the global speed ceiling. Heading changes, braking, startup ramp and available drive power can extend actual travel time. A Wait step holds at a stop for its entered duration. Align join tangents for smooth motion. An explicit turn, wait or standalone device command ends a block. A path marker latches a mechanism command during motion. Marker distance is measured on its own segment using 256 sampled intervals; the runtime dispatches against actual follower progress. A zero-distance marker runs before the first drive update. Path skipping flushes any remaining markers on the previous segment; equal-progress markers retain their saved order. Place precision-sensitive actions ahead of the native segment transition. STOP, timeout and command failures abort further dispatch. The movement timeout (${project.pedroCalibration!.pathTimeoutSeconds} s) covers each entire compound path. Turns track unwrapped IMU yaw. ${hasDevices ? 'Only explicitly scheduled mechanism commands actuate devices after START.' : 'This project has no enabled mechanism devices.'}
+Adjacent moves share a Pedro CompoundPath until a travel reversal of 179° or greater. At a reversal Pedro ends the incoming path, brakes, and checks measured speed and endpoint tolerances before starting the next path. For a rolling turn, reshape the Bézier handles into a finite-radius curve with matching join tangents. A move's speed or nominal travel time, when set, supplies a native Foresight velocity constraint for that segment. Duration uses sampled arc length divided by requested seconds and the global speed ceiling. Heading changes, braking, startup ramp and available drive power can extend actual travel time. A Wait step holds at a stop for its entered duration. Align join tangents for smooth motion. An explicit turn, wait or standalone device command ends a block. A path marker latches a mechanism command during motion. Marker distance is measured on its own segment using 256 sampled intervals; the runtime dispatches against actual follower progress. A zero-distance marker runs before the first drive update. Path skipping flushes any remaining markers on the previous segment; equal-progress markers retain their saved order. Place precision-sensitive actions ahead of the native segment transition. STOP, timeout and command failures abort further dispatch. The movement timeout (${project.pedroCalibration!.pathTimeoutSeconds} s) covers each entire compound path. Turns track unwrapped IMU yaw. ${hasDevices ? 'Only explicitly scheduled mechanism commands actuate devices after START.' : 'This project has no enabled mechanism devices.'}
 
 Tracking wheels use their configured rolling direction, scale and position relative to the pose origin. The localizer subtracts (-y*cos(a)+x*sin(a))*dHeading from each wheel's travel before solving translation by least squares. It uses the same observation for velocity. Reading raw counts reverses the SDK motor direction exactly once before applying pod polarity. Every active pod must refer to a distinct encoder. A drive motor can supply its own encoder connector by sharing the same hardware-map name. The START baseline leaves hardware encoder counts intact. Drive-encoder fallback uses its own configured forward and lateral scales.
 

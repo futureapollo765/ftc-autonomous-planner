@@ -35,12 +35,18 @@ export const markerRuntime = `
     public static final class MarkerCursor {
         private final Marker[] markers;
         private final double[] parameters;
+        private final int finalSegment;
         private int next;
-        private boolean cancelled;
+        private boolean cancelled, deferEndpoint;
         public MarkerCursor(Path path, Marker[] markers) {
+            this(path, markers, false);
+        }
+        public MarkerCursor(Path path, Marker[] markers, boolean deferEndpoint) {
             this.markers = markers;
+            this.deferEndpoint = deferEndpoint;
             this.parameters = new double[markers.length];
             java.util.List<com.pedropathing.paths.PathSegment> segments = path.getSegments();
+            finalSegment = segments.size() - 1;
             for (int i = 0; i < markers.length; i++) {
                 parameters[i] = markerParameter(segments.get(markers[i].segmentIndex).curve, markers[i].progress);
             }
@@ -59,12 +65,20 @@ export const markerRuntime = `
             }
             while (next < markers.length) {
                 Marker marker = markers[next];
+                if (deferEndpoint && marker.segmentIndex == finalSegment && marker.progress == 1) return;
                 if (segmentIndex < marker.segmentIndex || (segmentIndex == marker.segmentIndex && parameter < parameters[next])) return;
                 if (!running.getAsBoolean()) { cancelled = true; return; }
                 next++;
                 try { apply.accept(marker); }
                 catch (RuntimeException | Error failure) { cancelled = true; throw failure; }
             }
+        }
+
+        // Pedro can finish a tracker before the robot is physically settled at a reversal.
+        public void releaseEndpoint(java.util.function.BooleanSupplier running,
+                                    java.util.function.Consumer<Marker> apply) {
+            deferEndpoint = false;
+            advance(finalSegment, 1, running, apply);
         }
     }
 `;
