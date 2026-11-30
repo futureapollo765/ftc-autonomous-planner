@@ -33,13 +33,14 @@ interface NumberInputProps {
   hint?: ReactNode
   /** Fixed decimal places for display; defaults to 10 significant digits. */
   decimals?: number
+  precise?: boolean
   wide?: boolean
 }
 
-export function NumberInput({ label, value, onChange, onClear, path, hint, decimals, wide }: NumberInputProps) {
+export function NumberInput({ label, value, onChange, onClear, path, hint, decimals, precise, wide }: NumberInputProps) {
   const id = useId()
   const [draft, setDraft] = useState<{ text: string; value: number | null } | null>(null)
-  const format = (number: number) => String(decimals === undefined ? Number(number.toPrecision(10)) : Number(number.toFixed(decimals)))
+  const format = (number: number) => precise ? String(number) : String(decimals === undefined ? Number(number.toPrecision(10)) : Number(number.toFixed(decimals)))
   const same = draft && (draft.value === value
     || (draft.value !== null && value !== null && Math.abs(draft.value - value) < 1e-12 * Math.max(1, Math.abs(value))))
   return <FieldShell id={id} label={label} path={path} hint={hint} wide={wide}>

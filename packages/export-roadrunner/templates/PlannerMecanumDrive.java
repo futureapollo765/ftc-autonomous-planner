@@ -129,9 +129,14 @@ final class PlannerMecanumDrive implements AutoCloseable {
                 podEncoders[i] = new DriveEncoder(podDevice, POD_DIRECTIONS[i], POD_IN_PER_TICK[i]);
             }
             imu = hardwareMap.get(IMU.class, IMU_NAME);
-            RevHubOrientationOnRobot orientation = new RevHubOrientationOnRobot(
-                    RevHubOrientationOnRobot.LogoFacingDirection.valueOf(LOGO_FACING),
-                    RevHubOrientationOnRobot.UsbFacingDirection.valueOf(USB_FACING));
+            RevHubOrientationOnRobot orientation = USE_ARBITRARY_IMU_MOUNT
+                    ? new RevHubOrientationOnRobot(RevHubOrientationOnRobot.zyxOrientation(
+                            IMU_ROTATION_Z_DEGREES % 360.0,
+                            IMU_ROTATION_Y_DEGREES % 360.0,
+                            IMU_ROTATION_X_DEGREES % 360.0))
+                    : new RevHubOrientationOnRobot(
+                            RevHubOrientationOnRobot.LogoFacingDirection.valueOf(LOGO_FACING),
+                            RevHubOrientationOnRobot.UsbFacingDirection.valueOf(USB_FACING));
             if (!imu.initialize(new IMU.Parameters(orientation))) {
                 throw new IllegalStateException("Cannot initialize IMU: " + IMU_NAME);
             }

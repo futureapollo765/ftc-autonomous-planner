@@ -1,4 +1,4 @@
-import { PEDRO_CALIBRATION_KEYS, WHEEL_ROLES, canonicalJson, configurationHash, projectHash, serializeProject, validateProject, type Project } from '../project/index.ts';
+import { PEDRO_CALIBRATION_KEYS, WHEEL_ROLES, canonicalJson, configurationHash, pedroRuntimeSettings, projectHash, serializeProject, validateProject, type Project } from '../project/index.ts';
 import { trackingWheelModel } from '../geometry/index.ts';
 import { resolvedGeometryWarnings, resolvePedroProject, type ResolvedPedroMotion, type PedroMove } from '../planning/pedro.ts';
 import { deviceIntegrationGuide, deviceJavaFiles, hasEnabledDevices } from '../export-devices/index.ts';
@@ -92,14 +92,24 @@ ${markerRuntime}
 `;
 }
 
-function generateConfiguration(project: Project): string {
-  const constants: string[] = [];
-  const add = (type: string, key: string, value: string) => constants.push(`    public static final ${type} ${key} = ${value};`);
+function generateConfiguration(project: Project, template: string): string {
+  const settings: string[] = [];
+  const add = (type: string, key: string, literal: string) =>
+    settings.push(`    public static volatile ${type} ${key} = ${literal};`);
+  const runtime = pedroRuntimeSettings(project);
   const motors = WHEEL_ROLES.map(role => project.robot.drive.motors[role]);
   add('String[]', 'MOTOR_NAMES', `new String[]{${motors.map(motor => JSON.stringify(motor.name)).join(', ')}}`);
   add('int[]', 'MOTOR_DIRECTIONS', `new int[]{${motors.map(motor => motor.direction).join(', ')}}`);
   add('int[]', 'ENCODER_DIRECTIONS', `new int[]{${motors.map(motor => motor.encoder.direction).join(', ')}}`);
-  for (const [key, value] of Object.entries({ IMU_NAME: project.robot.imu.name, LOGO_FACING: project.robot.imu.logoFacing, USB_FACING: project.robot.imu.usbFacing })) add('String', key, JSON.stringify(value));
+  const imu = project.robot.imu;
+  add('String', 'IMU_NAME', JSON.stringify(imu.name));
+  add('String', 'LOGO_FACING', JSON.stringify(imu.logoFacing));
+  add('String', 'USB_FACING', JSON.stringify(imu.usbFacing));
+  add('boolean', 'IMU_USE_ARBITRARY_ORIENTATION', String(imu.mountingMode === 'arbitrary'));
+  add('boolean', 'IMU_ORIENTATION_CONFIRMED', String(imu.orientationConfirmed ?? false));
+  for (const axis of ['z', 'y', 'x'] as const) {
+    add('double', `IMU_ROTATION_${axis.toUpperCase()}_DEGREES`, number(imu.rotationDegrees?.[axis] ?? 0));
+  }
   const tracking = project.robot.localization.type !== 'drive-encoders';
   const pods = tracking ? trackingWheelModel(project.robot.localization.pods, project.robot.geometry.poseOrigin) : [];
   add('boolean', 'USE_TRACKING_WHEELS', String(tracking));
@@ -109,30 +119,42 @@ function generateConfiguration(project: Project): string {
     POD_IN_PER_TICK: pods.map(pod => pod.inPerTick), POD_COS: pods.map(pod => pod.cos),
     POD_SIN: pods.map(pod => pod.sin), POD_OFFSETS: pods.map(pod => pod.signedOffset),
   })) add('double[]', key, `new double[]{${values.map(number).join(', ')}}`);
-  // These constants are unused in tracking-wheel mode; no drive scale assumptions are made there.
-  const scale = tracking ? 0 : project.calibration.inPerTick;
-  const lateral = tracking ? 0 : project.calibration.lateralInPerTick;
-  if (scale === null || lateral === null) throw new Error('Missing drive encoder scales');
-  add('double', 'IN_PER_TICK', number(scale));
-  add('double', 'LATERAL_MULTIPLIER', number(tracking ? 1 : scale / lateral));
+
+  // Retain configured fallback scales with tracking selected. Missing scales leave
+  // drive-encoder mode unarmed until the operator supplies its calibration.
+  const scale = project.calibration.inPerTick;
+  const lateral = project.calibration.lateralInPerTick;
+  add('double', 'IN_PER_TICK', number(scale ?? 0));
+  add('double', 'LATERAL_MULTIPLIER', number(scale && lateral && Number.isFinite(scale / lateral) ? scale / lateral : 0));
   for (const key of PEDRO_CALIBRATION_KEYS) {
     const value = project.pedroCalibration?.[key];
     if (value == null) throw new Error(`Missing Pedro tuning: ${key}`);
     add('double', constantName(key), number(value));
   }
-  for (const key of ['maxWheelVel', 'minProfileAccel', 'maxProfileAccel'] as const) add('double', constantName(key), number(project.limits[key]));
-  return `${packageLine}
-// Pedro tuning provenance: ${project.pedroCalibration?.provenance}. Inches, radians, seconds.
-public final class PlannedPedroConfig {
-    private PlannedPedroConfig() {}
-${constants.join('\n')}
-}
-`;
+  for (const key of ['maxWheelVel', 'minProfileAccel', 'maxProfileAccel'] as const) {
+    add('double', constantName(key), number(project.limits[key]));
+  }
+  for (const [key, value] of Object.entries({
+    MAX_DRIVE_POWER: runtime.maxDrivePower, HEADING_KP_LIMIT: runtime.headingKpLimit,
+    HEADING_DEADBAND_DEGREES: runtime.headingDeadbandDegrees, MAX_HEADING_FEEDBACK: runtime.maxHeadingFeedback,
+    DRIVE_STARTUP_POWER_PER_SECOND: runtime.driveStartupPowerPerSecond,
+  })) add('double', key, number(value));
+  add('boolean', 'USE_SAVED_CALIBRATION', String(runtime.useSavedCalibration));
+  add('boolean', 'REQUIRE_SAVED_CALIBRATION', String(runtime.requireSavedCalibration));
+  settings.push(`    public static final String SAVED_PROFILE_ID = ${JSON.stringify(runtime.savedProfileId)};`);
+  settings.push(`    public static final String SOURCE_PROVENANCE = ${JSON.stringify(project.pedroCalibration!.provenance)};`);
+  return template.replace('    // GENERATED PROJECT SETTINGS', () => settings.join('\n'));
 }
 
+export const pedroTemplateNames = [
+  'PlannedPedroAuto', 'PlannedPedroConfig', 'PlannerPedroRobot', 'PlannerPedroLocalizer',
+  'PlannerDriveRamp', 'PlannerHeadingControl', 'PlannerHeadingSettling', 'PlannerHardwareLookup',
+  'ForesightHardwareFingerprint', 'ForesightCalibration', 'PlannerSensorCheck',
+] as const;
+export type PedroTemplateName = typeof pedroTemplateNames[number];
 export type PedroExportAssets = {
   pins: typeof import('../../fixtures/pedro/pin.json');
-  templates: Record<'PlannedPedroAuto' | 'PlannerPedroRobot' | 'PlannerPedroLocalizer', string>;
+  templates: Record<PedroTemplateName, string>;
   trackingMath: string;
 };
 
@@ -146,30 +168,74 @@ export function exportPedroBundleWithAssets(project: Project, assets: PedroExpor
   const warnings = [...issues.filter(issue => issue.severity === 'warning'), ...resolvedGeometryWarnings(resolved.motion).map(message => ({path: 'routine', severity: 'warning' as const, message}))];
   if (project.routine.steps.some(step => step.type === 'spline')) warnings.push({path:'routine', severity:'warning', message:'Legacy spline endpoint tangents were converted to cubic Bezier controls with chord/3 handle lengths; review the converted curve geometry.'});
   const { pins, trackingMath } = assets;
-  const templates = ['PlannedPedroAuto', 'PlannerPedroRobot', 'PlannerPedroLocalizer'] as const;
   const hasDevices = hasEnabledDevices(project);
-  const sources = templates.map(name => {
-    let source = assets.templates[name];
-    if (hasDevices && name === 'PlannedPedroAuto') {
-      source = source.replace('try (PlannerPedroRobot robot =', 'try (PlannedDevices devices = new PlannedDevices(hardwareMap);\n             PlannerPedroRobot robot =')
-        .replace('double[] values = PlannedPedroRoute.values();', 'double[] values = PlannedPedroRoute.values();\n            String[] deviceIds = PlannedPedroRoute.deviceIds();\n            String[] commands = PlannedPedroRoute.commands();')
-        .replace('robot.localizer.captureBaseline();', 'devices.start();\n            robot.localizer.captureBaseline();')
-        .replace('Path path = paths[pathIndex++];', 'Path path = paths[pathIndex];\n                    PlannedPedroRoute.MarkerCursor markers = new PlannedPedroRoute.MarkerCursor(path, PlannedPedroRoute.markers()[pathIndex++]);')
-        .replace('double started = seconds();', 'double started = seconds();\n                    markers.advance(0, 0, this::running, marker -> devices.apply(marker.deviceId, marker.command, marker.value));')
-        .replace('checkTimeout(started);', 'checkTimeout(started);\n                        markers.advance(robot.follower.pathIndex(), robot.follower.parametricCompletion(), this::running, marker -> devices.apply(marker.deviceId, marker.command, marker.value));')
-        .replace('} else throw new IllegalArgumentException("Unsupported route operation");', '} else if (kinds[i] == 3) {\n                    if (running()) devices.apply(deviceIds[i], commands[i], values[i]);\n                } else throw new IllegalArgumentException("Unsupported route operation");');
-    }
-    return [name, source] as const;
+  const sources = pedroTemplateNames.map(name => {
+    const template = assets.templates[name];
+    const source = name === 'PlannedPedroConfig' ? generateConfiguration(project, template) : template;
+    return [`${javaDirectory}${name}.java`, source];
   });
   return {
-    ...deviceJavaFiles(project),
-    ...Object.fromEntries(sources.map(([name, source]) => [`${javaDirectory}${name}.java`, source])),
+    ...deviceJavaFiles(project, true),
+    ...Object.fromEntries(sources),
     [`${javaDirectory}TrackingWheelMath.java`]: trackingMath,
     [`${javaDirectory}PlannedPedroRoute.java`]: generatePedroRoute(resolved.motion),
-    [`${javaDirectory}PlannedPedroConfig.java`]: generateConfiguration(project),
     'project.ftcplan.json': serializeProject(project),
     'resolved-motion.json': canonicalJson(resolved, 2) + '\n',
     'manifest.json': JSON.stringify({ formatVersion: 1, backend: 'pedro-3.0', projectHash: projectHash(project), configurationHash: configurationHash(project), calibration: project.pedroCalibration?.provenance, dependencies: pins, warnings }, null, 2) + '\n',
-    'INTEGRATION.md': `# Pedro 3.0.2 autonomous\n\n${warnings.length ? 'Export notes:\n'+warnings.map(warning => '- '+warning.message).join('\n')+'\n\n' : ''}Copy TeamCode into an FTC SDK project. Add Maven Central to repositories and implementation 'com.pedropathing:core:3.0.2' and implementation 'com.pedropathing:revhub:3.0.2' to TeamCode dependencies. The fixture compiles these exact classes against FTC SDK ${pins.ftcSdk} using the pinned quickstart infrastructure in manifest.json. No Road Runner runtime APIs are used by these generated classes.\n\nConfigure the hardware-map names in PlannedPedroConfig. Hub and port fields remain wiring notes. ${hasDevices ? "The configured drive and mechanism devices are owned by this OpMode." : "Only the four drive motors are powered."} Set the chassis pose origin at (${resolved.motion.start.x}, ${resolved.motion.start.y}) inches and heading ${resolved.motion.start.heading} radians before Start. Field coordinates stay centered, +X right, +Y up, heading counterclockwise from +X. Body coordinates are +x forward/+y left. No 72-inch translation is applied at runtime.\n\nAdjacent lines and cubic Bezier curves are one Pedro CompoundPath, with path skipping enabled so momentum continues through joins. Align endpoint tangents to achieve a smooth join. A wait, explicit relative turn or standalone device action ends that path block. Path markers keep the compound path intact and apply latched mechanism commands while following. Each marker uses a fraction of its own movement\'s geometric distance, converted with 256 sampled intervals on the real Pedro curve. The one-shot dispatcher polls actual follower segment and curve progress after each successful update; playback timestamps are estimates only. A marker at 0 runs before the first drive update. Pedro path skipping may advance to the next segment before the previous endpoint; any remaining markers on that segment run at that native transition. Put precision-critical actions before the transition and validate them on the robot. Markers at the same progress retain their saved order. Stop, timeout, or command failure prevents subsequent marker dispatch. Turns preserve the requested direction and full revolutions by tracking unwrapped IMU yaw. Stop, thread interruption, initialization failure, motion timeout, or route completion zeros the drive outputs.\n\nTracking-wheel localization accepts two or more nonparallel rolling directions. Each encoder reading is converted with that pod's decoded counts per wheel revolution and diameter. With pod angle a and position (x,y) relative to the configured pose origin, rotational travel is (-y*cos(a)+x*sin(a))*dHeading; this is subtracted before a least-squares translation solve. The same compensated observation determines body velocity. The IMU supplies rotation. Sensor devices are read without resetting encoders or changing their modes, directions, or power. A pod can use a drive motor's encoder connector by sharing that motor hardware-map name, but every pod needs a distinct encoder device. Encoder direction is relative to SDK FORWARD counts; the localizer removes operational motor direction before applying it. Without pods, all four drive encoders and the IMU are used with calibrated forward/lateral scales.\n\nPedro tuning provenance: **${project.pedroCalibration?.provenance}**. Example values are explicitly assumed, not measurements. Tune forward/strafe maximum speeds, natural deceleration, feedback, feedforward and braking coefficients on the robot. Pedro tuning is independent of Road Runner gains. Deceleration is capped to the smaller of the route limit and both measured natural decelerations, as required by Foresight. Angular velocity/acceleration limits describe desktop playback estimates; this follower does not guarantee those angular limits. Runtime timing comes from actual feedback and may differ from preview.\n\nThe desktop worker and generated route use the same pinned Pedro curve library and resolved geometry. That verifies geometry compatibility, not physical localization accuracy, collision avoidance, or hardware tuning.\n\n${hasDevices ? deviceIntegrationGuide : ""}`,
+    'INTEGRATION.md': integrationGuide(project, pins, warnings.map(warning => warning.message), hasDevices),
   };
+}
+
+
+function integrationGuide(project: Project, pins: PedroExportAssets['pins'], warnings: string[], hasDevices: boolean): string {
+  const { start } = project.routine;
+  const runtime = pedroRuntimeSettings(project);
+  const tracking = project.robot.localization.type !== 'drive-encoders';
+  const podWiring = tracking ? project.robot.localization.pods.map(pod => {
+    const wiring = pod.encoderSource ? ` on ${pod.encoderSource.hub} encoder channel ${pod.encoderSource.channel}` : '';
+    return `- ${pod.name}${wiring}, ${pod.countsPerRevolution} decoded counts per ${pod.diameter}-inch wheel revolution.`;
+  }).join('\n') : '';
+  return `# Pedro ${pins.pedroCore} autonomous
+
+${warnings.length ? '## Export notes\n\n' + warnings.map(warning => '- ' + warning).join('\n') + '\n\n' : ''}## Install
+
+Use FTC SDK ${pins.ftcSdk}. Copy the exported ftcplan Java package into TeamCode. Keep your other OpModes. If updating an earlier export, merge any local changes to the same generated classes. Route, configuration and mechanism bindings are project-specific.
+
+Add Maven Central and https://maven.brott.dev/ to Gradle repositories. Add these dependencies in TeamCode:
+
+\`\`\`gradle
+implementation 'com.pedropathing:core:${pins.pedroCore}'
+implementation 'com.pedropathing:revhub:${pins.pedroRevhub}'
+implementation 'com.acmerobotics.dashboard:dashboard:${pins.ftcDashboard}'
+\`\`\`
+
+## Hardware and first run
+
+Use the exact hardware-map names in PlannedPedroConfig and PlannedDevices. Map each direct REV pod by its encoder socket's motor-channel name as an Unspecified Motor in the Robot Controller configuration. A dedicated pod's motor power socket stays empty. The localizer reads the explicit pod scale. Hub and port fields are wiring notes.
+
+${tracking ? 'Active tracking encoders, in configuration order:\n\n' + podWiring : 'Active localization uses the four drive motor encoders and IMU.'}
+
+1. Select **FTC Planner Sensor Check**. With the chassis level, verify pitch/roll near zero and increasing yaw on a hand turn counterclockwise. Hand-move along each configured pod direction and verify its signed displacement. Confirm the mounting in the project or Dashboard after checking the physical robot.
+2. Place the configured chassis origin at (${start.x}, ${start.y}) inches and heading ${start.heading} radians. Select **FTC Planner Pedro Autonomous** and INIT. Check the profile source, selected/effective heading gain, sensor configuration and power cap before START. Initialization faults remain visible on the Driver Station. Correct the fault, then STOP and INIT again.
+3. Test at the exported wheel power cap (${runtime.maxDrivePower}). STOP if heading oscillates. During motion, Driver Station and Dashboard report target/measured speed, heading/error, path progress, startup budget, commanded components and actual SDK wheel commands at about 10 Hz. If substantial commanded power produces no motion, stop and check voltage, wiring and mechanics.
+
+## Motion and mechanisms
+
+Field coordinates are centered, in inches. Heading is counterclockwise from field +X. The robot body axes are +X forward and +Y left. The IMU mount uses the configured cardinal axes or SDK intrinsic ZYX angles in degrees.
+
+Adjacent moves share a Pedro CompoundPath. Align join tangents for smooth motion. An explicit turn, wait or standalone device command ends a block. A path marker latches a mechanism command during motion. Marker distance is measured on its own segment using 256 sampled intervals; the runtime dispatches against actual follower progress. A zero-distance marker runs before the first drive update. Path skipping flushes any remaining markers on the previous segment; equal-progress markers retain their saved order. Place precision-sensitive actions ahead of the native segment transition. STOP, timeout and command failures abort further dispatch. The movement timeout (${project.pedroCalibration!.pathTimeoutSeconds} s) covers each entire compound path. Turns track unwrapped IMU yaw. ${hasDevices ? 'Only explicitly scheduled mechanism commands actuate devices after START.' : 'This project has no enabled mechanism devices.'}
+
+Tracking wheels use their configured rolling direction, scale and position relative to the pose origin. The localizer subtracts (-y*cos(a)+x*sin(a))*dHeading from each wheel's travel before solving translation by least squares. It uses the same observation for velocity. Reading raw counts reverses the SDK motor direction exactly once before applying pod polarity. Every active pod must refer to a distinct encoder. A drive motor can supply its own encoder connector by sharing the same hardware-map name. The START baseline leaves hardware encoder counts intact. Drive-encoder fallback uses its own configured forward and lateral scales.
+
+## Tuning and saved profiles
+
+The exported source tuning is **${project.pedroCalibration!.provenance}**. In the piecewise translation controllers, absolute position error below 2.5 inches uses the secondary gain. At or above 2.5 inches, the primary gain applies. Foresight consumes the signed brake fits and separate coast/brake feedforward terms. Its deceleration constraint uses the smaller of the route limit and both selected natural decelerations. Endpoint settling also checks angular speed and a conservative braking bound.
+
+Dashboard **PlannedPedroConfig** applies mounting, calibration and policy edits at the next INIT. MAX_DRIVE_POWER applies live to the allocator and every mixed wheel output. With USE_SAVED_CALIBRATION enabled, a complete matching 17-value profile in the Robot Controller private file **files/${runtime.savedProfileId}-tuning/foresight-v1.properties** overrides the source tuning. Use the same saved profile ID in the tuner and autonomous exports. Profile identity covers active encoder hardware, geometry and IMU mounting. Corrupt, incomplete or mismatched profiles block INIT. A missing file uses the source when the profile is optional. REQUIRE_SAVED_CALIBRATION blocks a missing profile and requires loading to be enabled.
+
+After selecting the profile, autonomous caps effective heading gain at ${runtime.headingKpLimit}, subtracts a continuous ${runtime.headingDeadbandDegrees}° deadband and bounds heading feedback at ${runtime.maxHeadingFeedback} power. The raw heading gain remains available for inspection. Pedro ${pins.pedroCore}'s native measured-speed acceleration constraint is disabled in autonomous. A translation-only startup budget increases at ${runtime.driveStartupPowerPerSecond} power/s of commanded time, with at most 0.05 s counted per update. STOP, braking, heading and live cap decreases apply immediately. Speed, geometry, heading and braking can request less than the cap. The separate identification drivetrain factory provides full power without the startup ramp for a tuner's explicitly confirmed run.
+
+The preview verifies curve geometry and estimates time using project limits. Physical mounting, traction, braking, mechanism operation and startup require robot checks.
+
+${hasDevices ? deviceIntegrationGuide : ''}`.trimEnd() + '\n';
 }

@@ -174,6 +174,10 @@ export function DeviceInspector({ project, selectedId, onSelect, onChange, placi
         <TextInput label="Device hardware-map name" value={device.hardwareName} path={`${path}.hardwareName`} wide mono
           placeholder="Enter configured device name" hint="Exactly as named in the Robot Controller configuration"
           onChange={name => update(item => { item.hardwareName = name })} />
+        <TextInput label="Device hub label" value={device.hub ?? ''} placeholder="e.g. Expansion Hub 2"
+          onChange={value => update(item => { item.hub = value || undefined })} />
+        <NumberInput label={device.kind === 'motor' ? 'Device motor port' : 'Device servo port'} value={device.port ?? null} path={`${path}.port`}
+          onChange={value => update(item => { item.port = value })} onClear={() => update(item => { delete item.port })} />
         <SelectInput label="Device direction" value={device.direction} onChange={value =>
           update(item => { item.direction = value === '1' ? 1 : -1 })}>
           <option value={1}>Forward</option><option value={-1}>Reverse</option>

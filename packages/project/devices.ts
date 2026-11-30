@@ -36,6 +36,16 @@ export function validateDevices(project: Project): Issue[] {
   const ids = new Set<string>();
   const names = new Set([...WHEEL_ROLES.map(role => project.robot.drive.motors[role].name), project.robot.imu.name,
     ...(project.robot.localization.type !== 'drive-encoders' ? project.robot.localization.pods.map(pod => pod.name) : [])]);
+  const portKey = (hub:string, kind:'motor'|'servo', port:number) => JSON.stringify([hub.trim(), kind, port]);
+  const occupied = new Set<string>();
+  for (const motor of Object.values(project.robot.drive.motors)) {
+    if (motor.hub && motor.port !== undefined) occupied.add(portKey(motor.hub, 'motor', motor.port));
+  }
+  if (project.robot.localization.type !== 'drive-encoders') {
+    for (const { encoderSource } of project.robot.localization.pods) {
+      if (encoderSource?.hub && encoderSource.channel !== null) occupied.add(portKey(encoderSource.hub, 'motor', encoderSource.channel));
+    }
+  }
   for (const [index, device] of devices.entries()) {
     const path = `robot.devices.${index}`;
     const severity = device.enabled ? 'error' : 'warning';
@@ -43,6 +53,16 @@ export function validateDevices(project: Project): Issue[] {
     if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(device.id) || ids.has(device.id)) add(`${path}.id`, 'Use a unique stable device identifier.');
     ids.add(device.id);
     check('label', device.label.trim().length > 0, 'Enter a device label.');
+    const portKind = device.kind === 'motor' ? 'motor' : 'servo';
+    const lastPort = portKind === 'motor' ? 3 : 5;
+    if (device.port !== undefined) {
+      check('port', Number.isInteger(device.port) && device.port >= 0 && device.port <= lastPort, `Enter a REV ${portKind} port from 0 to ${lastPort}.`);
+      if (device.hub?.trim() && device.enabled) {
+        const address = portKey(device.hub, portKind, device.port);
+        check('port', !occupied.has(address), 'This configured hub channel is already reserved for another active device.');
+        occupied.add(address);
+      }
+    }
     // A disabled device deliberately has no binding and may share a draft name.
     if (device.enabled) {
       check('hardwareName', !!device.hardwareName && device.hardwareName === device.hardwareName.trim()

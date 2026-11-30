@@ -4,9 +4,9 @@ import {
   countsPerWheelRevolution, HUB_AXIS, physicalDriveDimensions, STANDARD_ROLLERS, trackingWheelOffset, trackingWheelInPerTick, trackingWheelCondition, TRACKING_WHEEL_MIN_CONDITION,
 } from '../geometry/index.ts'
 import {
-  CALIBRATION_KEYS, KINEMATICS_KEYS, PEDRO_CALIBRATION_KEYS, projectSchema, WHEEL_ROLES,
+  CALIBRATION_KEYS, DEFAULT_PEDRO_RUNTIME, KINEMATICS_KEYS, PEDRO_CALIBRATION_KEYS, projectSchema, WHEEL_ROLES,
 } from './schema.ts'
-import type { Calibration, Point, Project } from './schema.ts'
+import type { Calibration, PedroCalibration, Point, Project } from './schema.ts'
 import { cubicStationaryParameter } from '../geometry/curves.ts'
 import { validateDevices } from './devices.ts'
 
@@ -88,7 +88,17 @@ export function projectHash(project: Project): string {
 
 export function configurationHash(project: Project): string {
   const { robot, calibration, pedroCalibration, limits, exportTarget } = normalizeTrackingWheelOffsets(project)
-  return hash({ robot, calibration, ...(pedroCalibration ? {pedroCalibration} : {}), limits, exportTarget })
+  const runtime = exportTarget === 'pedro-3.0' ? { pedroRuntime: pedroRuntimeSettings(project) } : {}
+  return hash({ robot, calibration, ...(pedroCalibration ? {pedroCalibration} : {}), ...runtime, limits, exportTarget })
+}
+
+export function pedroRuntimeSettings(project: Project): typeof DEFAULT_PEDRO_RUNTIME {
+  return { ...DEFAULT_PEDRO_RUNTIME, ...project.pedroRuntime }
+}
+
+export function pedroTranslationGain(tuning: PedroCalibration, axis: 'forward' | 'strafe', errorInches: number): number | null {
+  const branch = Math.abs(errorInches) < 2.5 ? 'SecondaryP' : 'P'
+  return tuning[`${axis}${branch}`]
 }
 
 export function calibrationBasis(project: Project): string {
@@ -98,7 +108,12 @@ export function calibrationBasis(project: Project): string {
     return [role, { name, direction, encoder }]
   }))
   const activeLocalization = localization.type === 'drive-encoders' ? { type: localization.type } : localization
-  return hash({ geometry, imu, drive: { type: drive.type, motors }, localization: activeLocalization })
+  // Keep the legacy cardinal basis stable. Arming, runtime policy and the
+  // inactive orientation representation do not change the installed transform.
+  const activeImu = imu.mountingMode === 'arbitrary'
+    ? { name: imu.name, mountingMode: 'arbitrary', rotationDegrees: imu.rotationDegrees }
+    : { name: imu.name, logoFacing: imu.logoFacing, usbFacing: imu.usbFacing }
+  return hash({ geometry, imu: activeImu, drive: { type: drive.type, motors }, localization: activeLocalization })
 }
 
 export function calibrationStatus(project: Project): CalibrationStatus {
@@ -196,7 +211,9 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
   }
 
   nameBinding('robot.imu.name', imu.name)
-  if (HUB_AXIS[imu.logoFacing] === HUB_AXIS[imu.usbFacing]) {
+  if (imu.mountingMode === 'arbitrary') {
+    if (!imu.rotationDegrees) add('robot.imu.rotationDegrees', 'Enter the intrinsic Z, Y and X mounting angles in degrees.')
+  } else if (HUB_AXIS[imu.logoFacing] === HUB_AXIS[imu.usbFacing]) {
     add('robot.imu.usbFacing', 'Choose a direction perpendicular to the logo-facing direction.')
   }
 
@@ -212,11 +229,23 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
     }
   }
   const podNames = new Set<string>([imu.name])
+  const podChannels = new Set<string>()
   localization.pods.forEach((pod, i) => {
     const path = `robot.localization.pods.${i}`
     if (!deviceName(pod.name)) add(`${path}.name`, 'Enter the tracking encoder hardware-map name.', podSeverity)
     else if (podNames.has(pod.name)) add(`${path}.name`, 'Use a unique name for each tracking encoder, different from the IMU name.', podSeverity)
     podNames.add(pod.name)
+    if (pod.encoderSource) {
+      const { hub, channel } = pod.encoderSource
+      if (!hub.trim()) add(`${path}.encoderSource.hub`, 'Enter the hub identity for this encoder channel.', podSeverity)
+      if (channel === null || !Number.isInteger(channel) || channel < 0 || channel > 3) {
+        add(`${path}.encoderSource.channel`, 'Enter a REV encoder channel from 0 to 3.', podSeverity)
+      } else if (hub.trim()) {
+        const address = JSON.stringify([hub.trim(), channel])
+        if (podChannels.has(address)) add(`${path}.encoderSource.channel`, 'Each tracking wheel needs an independent encoder channel.', podSeverity)
+        podChannels.add(address)
+      }
+    }
     if (pod.diameter <= 0) add(`${path}.diameter`, 'Enter a wheel diameter greater than zero.', podSeverity)
     if (pod.countsPerRevolution !== null && pod.countsPerRevolution <= 0) {
       add(`${path}.countsPerRevolution`, 'Enter positive decoded counts per wheel revolution, including gearing.', podSeverity)
@@ -281,6 +310,21 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
   }
   if (pedro) {
     const tuning = project.pedroCalibration
+    const runtime = pedroRuntimeSettings(project)
+    if (!/^[a-z][a-z0-9-]{0,47}$/u.test(runtime.savedProfileId)) {
+      add('pedroRuntime.savedProfileId', 'Use 1–48 lowercase letters, digits or hyphens, starting with a letter.')
+    }
+    if (!imu.orientationConfirmed) add('robot.imu.orientationConfirmed', 'Pedro autonomous requires physical IMU mounting confirmation before it can arm.', 'warning')
+    if (runtime.maxDrivePower < 0 || runtime.maxDrivePower > 1) add('pedroRuntime.maxDrivePower', 'Enter a wheel power cap from 0 to 1.')
+    positive('pedroRuntime.headingKpLimit', runtime.headingKpLimit)
+    const deadband = runtime.headingDeadbandDegrees
+    if (deadband < 0 || deadband >= 180 || (tuning?.headingTolerance != null && deadband * Math.PI / 180 >= tuning.headingTolerance)) {
+      add('pedroRuntime.headingDeadbandDegrees', 'Use a nonnegative deadband below 180° and smaller than the heading tolerance.')
+    }
+    positive('pedroRuntime.maxHeadingFeedback', runtime.maxHeadingFeedback)
+    if (runtime.maxHeadingFeedback > 1) add('pedroRuntime.maxHeadingFeedback', 'Enter a maximum heading feedback at most 1.')
+    positive('pedroRuntime.driveStartupPowerPerSecond', runtime.driveStartupPowerPerSecond)
+    if (runtime.requireSavedCalibration && !runtime.useSavedCalibration) add('pedroRuntime.requireSavedCalibration', 'Enable saved profile loading to require a matching profile.')
     if (!tuning) {
       if (purpose === 'export') add('pedroCalibration', 'Enter Pedro calibration and record its provenance before export.')
     } else {
@@ -291,8 +335,8 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
       for (const key of PEDRO_CALIBRATION_KEYS) {
         const value = tuning[key]
         if (value === null) { if (purpose === 'export') add(`pedroCalibration.${key}`, 'Enter a Pedro tuning value before export.'); continue }
-        if (['maxForwardVelocity','maxStrafeVelocity','forwardDeceleration','strafeDeceleration','positionTolerance','headingTolerance','velocityTolerance','pathTimeoutSeconds','forwardQuadraticBrake','strafeQuadraticBrake','headingQuadraticBrake'].includes(key)) positive(`pedroCalibration.${key}`, value)
-        else if (value < 0) add(`pedroCalibration.${key}`, 'Enter a nonnegative value.')
+        if (['maxForwardVelocity','maxStrafeVelocity','forwardDeceleration','strafeDeceleration','positionTolerance','headingTolerance','velocityTolerance','pathTimeoutSeconds','headingP','forwardP','strafeP','forwardSecondaryP','strafeSecondaryP'].includes(key)) positive(`pedroCalibration.${key}`, value)
+        if (key === 'coastP' && value < 0) add('pedroCalibration.coastP', 'Enter a nonnegative manual coast feedback gain.')
       }
     }
     if (purpose === 'export' && localization.type === 'drive-encoders' && (status === 'stale' || status === 'unknown')) {
@@ -433,7 +477,7 @@ export function exampleProject(): Project {
 
 export function pedroCalibrationStatus(project: Project): CalibrationStatus {
   const tuning = project.pedroCalibration
-  if (!tuning || tuning.provenance === 'unknown') return 'unknown'
+  if (!tuning || tuning.provenance === 'unknown' || PEDRO_CALIBRATION_KEYS.some(key => tuning[key] == null)) return 'unknown'
   return tuning.basis === calibrationBasis(project) ? tuning.provenance : 'stale'
 }
 
@@ -441,7 +485,8 @@ export function withPedroAssumptions(project: Project): Project {
   const next: Project = { ...project, exportTarget: 'pedro-3.0', pedroCalibration: {
     provenance: 'assumed', basis: calibrationBasis(project),
     maxForwardVelocity: 40, maxStrafeVelocity: 35, forwardDeceleration: 30, strafeDeceleration: 25,
-    headingP: 1.5, forwardP: 0.08, strafeP: 0.08, brakeFeedforward: 0.025, coastP: 0.02, coastFeedforward: 0.025,
+    headingP: 1.5, forwardP: 0.08, forwardSecondaryP: 0.08, strafeP: 0.08, strafeSecondaryP: 0.08,
+    brakeFeedforward: 0.025, coastP: 0.02, coastFeedforward: 0.025,
     forwardLinearBrake: 0.05, strafeLinearBrake: 0.05, forwardQuadraticBrake: 1 / 60, strafeQuadraticBrake: 0.02,
     headingLinearBrake: 0.05, headingQuadraticBrake: 0.1,
     positionTolerance: 1, headingTolerance: 0.03, velocityTolerance: 1, pathTimeoutSeconds: 30,

@@ -65,7 +65,7 @@ test('visually configures intake and flywheel, schedules persistent commands, an
   await page.getByLabel('Load project file').setInputFiles({name:'devices.ftcplan.json',mimeType:'application/json',buffer:bytes});
   await expect(page.getByRole('textbox',{name:'Project name'})).toHaveValue(saved.name);
   const files=unzipSync(await download(page,/Export Java/));
-  expect(Object.keys(files)).toHaveLength(11);
+  expect(files[prefix+'PlannerHardwareLookup.java']).toBeDefined();
   expect(strFromU8(files[prefix+'PlannedDevices.java'])).toContain('"shooter"');
   expect(strFromU8(files[prefix+'PlannedDevices.java'])).toContain('value * counts / 60.0');
   expect(strFromU8(files[prefix+'PlannedPedroAuto.java'])).toContain('devices.start()');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calibrationBasis, pedroExampleProject, type Project } from '../project/index.ts';
+import { calibrationBasis, pedroExampleProject, pedroRuntimeSettings, type Project } from '../project/index.ts';
 import { exportPedroBundle } from './index.ts';
 
 const javaPath='TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/';
@@ -34,4 +34,35 @@ test('tracking exports derive offsets from geometry and do not consume Road Runn
   for(const [name,source] of Object.entries(bundle))if(name.endsWith('.java'))assert.doesNotMatch(source,/com\.acmerobotics\.roadrunner/);
   const reordered=JSON.parse(JSON.stringify(project,(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).reverse()):value)) as Project;
   assert.deepEqual(await exportPedroBundle(reordered),bundle);
+});
+
+
+test('each project exports its own mounting, arming, source tuning and autonomous policy', async () => {
+  const project = pedroExampleProject();
+  project.robot.imu = {
+    ...project.robot.imu, name: 'tiltedHub', mountingMode: 'arbitrary',
+    rotationDegrees: {z: -15, y: 33, x: 21.5}, orientationConfirmed: false,
+  };
+  project.robot.devices = [];
+  project.calibration.basis = calibrationBasis(project);
+  project.pedroCalibration!.forwardSecondaryP = .0625;
+  project.pedroCalibration!.basis = calibrationBasis(project);
+  project.pedroRuntime = {
+    ...pedroRuntimeSettings(project), maxDrivePower: .35, headingKpLimit: 1.25,
+    headingDeadbandDegrees: .1, maxHeadingFeedback: .125, driveStartupPowerPerSecond: .5,
+    useSavedCalibration: false, savedProfileId: 'test-rig-7',
+  };
+  const bundle = await exportPedroBundle(project);
+  const config = bundle[javaPath + 'PlannedPedroConfig.java'];
+  for (const [name, value] of Object.entries({
+    IMU_NAME: '"tiltedHub"', IMU_USE_ARBITRARY_ORIENTATION: 'true', IMU_ORIENTATION_CONFIRMED: 'false',
+    IMU_ROTATION_Z_DEGREES: '-15.0', IMU_ROTATION_Y_DEGREES: '33.0', IMU_ROTATION_X_DEGREES: '21.5',
+    FORWARD_SECONDARY_P: '0.0625', MAX_DRIVE_POWER: '0.35', HEADING_KP_LIMIT: '1.25',
+    HEADING_DEADBAND_DEGREES: '0.1', MAX_HEADING_FEEDBACK: '0.125', DRIVE_STARTUP_POWER_PER_SECOND: '0.5',
+    USE_SAVED_CALIBRATION: 'false', SAVED_PROFILE_ID: '"test-rig-7"',
+  })) assert.ok(config.includes(` ${name} = ${value};`), name);
+  assert.ok(bundle[javaPath + 'PlannedDevices.java']);
+  assert.ok(bundle[javaPath + 'PlannerSensorCheck.java']);
+  assert.match(bundle['INTEGRATION.md'], /no enabled mechanism devices/);
+  assert.ok(bundle['INTEGRATION.md'].includes('files/test-rig-7-tuning/foresight-v1.properties'));
 });

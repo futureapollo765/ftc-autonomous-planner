@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { exampleProject, pedroExampleProject, parseProject, serializeProject, validateProject, withPedroAssumptions, pedroCalibrationStatus, calibrationBasis } from './index.ts';
+import { exampleProject, pedroExampleProject, parseProject, serializeProject, validateProject, withPedroAssumptions, pedroCalibrationStatus, calibrationBasis, pedroRuntimeSettings, configurationHash, pedroTranslationGain } from './index.ts';
+import { createDevice } from './devices.ts';
 import { moveRoutePoint, smoothBezierJoin } from '../geometry/curves.ts';
 
 const errors = (project: ReturnType<typeof exampleProject>) => validateProject(project,'export').filter(issue=>issue.severity==='error');
@@ -24,7 +25,98 @@ test('Pedro tracking-wheel export accepts unknown unused Road Runner tuning',()=
   project.calibration.inPerTick = -1;
   assert.deepEqual(errors(project),[], 'Unused Road Runner values cannot block Pedro tracking-wheel export');
   project.pedroCalibration!.forwardQuadraticBrake=0;
-  assert.ok(errors(project).some(issue=>issue.path==='pedroCalibration.forwardQuadraticBrake'));
+  assert.deepEqual(errors(project),[]);
+});
+test('old single-gain projects preserve explicit assumptions and require review of missing measurements', () => {
+  const original = pedroExampleProject();
+  const legacy = JSON.parse(serializeProject(original));
+  delete legacy.pedroCalibration.forwardSecondaryP;
+  delete legacy.pedroCalibration.strafeSecondaryP;
+  const assumed = parseProject(JSON.stringify(legacy));
+  assert.equal(pedroCalibrationStatus(assumed), 'assumed');
+  assert.equal(assumed.pedroCalibration!.forwardSecondaryP, assumed.pedroCalibration!.forwardP);
+  assert.deepEqual(errors(assumed), []);
+  legacy.pedroCalibration.provenance = 'measured';
+  legacy.pedroCalibration.strafeSecondaryP = 0.375;
+  const migrated = parseProject(JSON.stringify(legacy));
+  assert.equal(pedroCalibrationStatus(migrated), 'unknown');
+  assert.equal(migrated.pedroCalibration!.forwardSecondaryP, null);
+  assert.equal(migrated.pedroCalibration!.strafeSecondaryP, 0.375);
+  assert.ok(errors(migrated).some(issue => issue.path === 'pedroCalibration.forwardSecondaryP'));
+  assert.deepEqual(parseProject(serializeProject(migrated)), migrated);
+});
+
+test('translation gain selection uses absolute inches and signed fits retain their precision', () => {
+  const project = pedroExampleProject();
+  const tuning = project.pedroCalibration!;
+  Object.assign(tuning, { forwardP: 0.25, forwardSecondaryP: 0.125,
+    strafeP: 0.75, strafeSecondaryP: 0.375, headingP: 8,
+    strafeLinearBrake: -1 / 73, headingQuadraticBrake: -Math.PI / 1000, coastP: 0 });
+  for (const sign of [-1, 1]) {
+    for (const axis of ['forward', 'strafe'] as const) {
+      assert.equal(pedroTranslationGain(tuning, axis, sign * 2.499999), tuning[`${axis}SecondaryP`]);
+      assert.equal(pedroTranslationGain(tuning, axis, sign * 2.5), tuning[`${axis}P`]);
+      assert.equal(pedroTranslationGain(tuning, axis, sign * 2.500001), tuning[`${axis}P`]);
+    }
+  }
+  assert.deepEqual(errors(project), []);
+  assert.deepEqual(parseProject(serializeProject(project)).pedroCalibration, tuning);
+  tuning.strafeSecondaryP = 0;
+  assert.ok(errors(project).some(issue => issue.path === 'pedroCalibration.strafeSecondaryP'));
+});
+
+test('autonomous policy is validated independently of calibration and mount confirmation', () => {
+  const project = pedroExampleProject();
+  const basis = calibrationBasis(project);
+  const config = configurationHash(project);
+  assert.equal(pedroRuntimeSettings(project).maxDrivePower, 0.2);
+  project.robot.imu.orientationConfirmed = true;
+  project.pedroRuntime = { maxDrivePower: 0, headingDeadbandDegrees: 180, useSavedCalibration: false, requireSavedCalibration: true };
+  assert.equal(calibrationBasis(project), basis);
+  assert.notEqual(configurationHash(project), config);
+  assert.deepEqual(errors(project).map(issue => issue.path).sort(), ['pedroRuntime.headingDeadbandDegrees','pedroRuntime.requireSavedCalibration']);
+  project.robot.imu.mountingMode = 'arbitrary';
+  assert.ok(errors(project).some(issue => issue.path === 'robot.imu.rotationDegrees'));
+  project.robot.imu.rotationDegrees = { z: 87, y: -3, x: 11 };
+  const tilted = calibrationBasis(project);
+  assert.notEqual(tilted, basis);
+  project.robot.imu.logoFacing = project.robot.imu.usbFacing;
+  assert.equal(calibrationBasis(project), tilted);
+  assert.ok(!errors(project).some(issue => issue.path.startsWith('robot.imu')));
+});
+
+test('saved profile identity round-trips and limits storage to the app tuning directory', () => {
+  const project = pedroExampleProject();
+  assert.equal(pedroRuntimeSettings(project).savedProfileId, 'ftcplan');
+  const basis = calibrationBasis(project);
+  const previousConfig = configurationHash(project);
+  project.pedroRuntime = { savedProfileId: 'test-rig-7' };
+  assert.equal(parseProject(serializeProject(project)).pedroRuntime?.savedProfileId, 'test-rig-7');
+  assert.equal(calibrationBasis(project), basis);
+  assert.notEqual(configurationHash(project), previousConfig);
+  assert.deepEqual(errors(project), []);
+  for (const id of ['', '../rig', '/test', 'a/b', 'rig.7', 'Rig', 'x'.repeat(49)]) {
+    project.pedroRuntime.savedProfileId = id;
+    assert.ok(errors(project).some(issue => issue.path === 'pedroRuntime.savedProfileId'));
+  }
+});
+
+test('active passive encoder channels are unique and cannot be powered through a mechanism alias', () => {
+  const project = pedroExampleProject();
+  project.robot.localization.type = 'tracking-wheels';
+  for (const pod of project.robot.localization.pods) {
+    pod.countsPerRevolution = 1024;
+    pod.encoderSource = { hub: 'test-hub', channel: 2 };
+  }
+  const intake = createDevice(project, 'intake');
+  Object.assign(intake, { enabled: true, hardwareName: 'differentAlias', hub: 'test-hub', port: 2 });
+  project.robot.devices = [intake];
+  assert.ok(errors(project).some(issue => issue.path === 'robot.devices.0.port'));
+  assert.ok(errors(project).some(issue => issue.path === 'robot.localization.pods.1.encoderSource.channel'));
+  project.robot.devices[0].hub = 'Other Hub';
+  project.robot.localization.pods[1].encoderSource!.channel = 0;
+  project.pedroCalibration!.basis = calibrationBasis(project);
+  assert.deepEqual(errors(project), []);
 });
 test('endpoint moves carry adjacent handles and smoothing aligns the outgoing tangent',()=>{
   const project=pedroExampleProject();

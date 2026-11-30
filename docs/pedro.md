@@ -20,16 +20,41 @@ the generated API. The robot uses `Follower` with `Foresight` and the REV Hub
 `Mecanum` drivetrain. These names and contracts come from the pinned
 [Pedro source](https://github.com/Pedro-Pathing/PedroPathing/tree/cf4be31449a8963af3a7ce7951de09fd163bbb3d/core/src/main/java/com/pedropathing).
 
-A Pedro bundle contains six Java files in the dedicated `ftcplan` package:
-`PlannedPedroAuto`, `PlannerPedroRobot`, `PlannerPedroLocalizer`,
-`PlannedPedroRoute`, `PlannedPedroConfig`, and `TrackingWheelMath`. It also
-contains the original project, resolved motion, dependency manifest and an
-integration guide. Add the two pinned Pedro Maven dependencies to TeamCode and
-follow that generated guide. No Road Runner runtime APIs are used by these
-classes. Enabled custom devices add `PlannedDevices.java` and route commands;
-see [visual device configuration](devices.md). [The Android fixture](../fixtures/pedro/README.md) uses the existing
-quickstart infrastructure with FTC SDK 11.0.0 to check compilation; that pin
-does not assert compatibility with every other SDK release.
+The export includes the route and project-specific configuration, both robot OpModes,
+drive, localizer, mechanism and calibration helpers, plus the project, resolved motion,
+manifest and integration guide. Install the generated sources and the pinned Pedro
+and Dashboard dependencies in TeamCode. The Android fixture builds browser and CLI
+exports independently against official FTC SDK 12.0.0. [Android fixture](../fixtures/pedro/README.md)
+
+## Runtime configuration
+
+Open your local project and review **Robot inspector → Tuning** before export.
+The generated configuration carries each axis’s primary and secondary gains
+and the signed braking coefficients at their saved precision. Pedro uses the
+secondary gain below 2.5 inches of absolute position error and the primary
+gain at or above that distance.
+
+At INIT, a matching saved calibration on the Robot Controller overrides the
+17 Foresight tuning values from the project. The optional **Saved calibration
+profile ID** selects the private app directory
+`files/<id>-tuning/foresight-v1.properties` and the fingerprint namespace.
+Use the same ID as the calibration tool that wrote the file. The default is
+`ftcplan`. When loading is enabled, a missing optional file uses project values.
+An invalid file, a hardware mismatch or a missing required file blocks INIT.
+The selected values also govern braking and endpoint settling.
+
+The runtime applies the configured heading gain limit, continuous deadband and
+maximum heading feedback after selecting the calibration. Pedro’s allocator
+checks each mixed wheel against the live power cap. During autonomous startup,
+the translation budget grows with elapsed active command time. This allows a
+stationary chassis to build power while keeping heading response, braking,
+STOP and cap reductions immediate. The identification drive stays unramped.
+
+Run the exported passive sensor check to verify a level IMU, increasing yaw
+during a counterclockwise turn, and encoder signs during independent wheel
+movement. Confirm the mount, then check the selected profile, effective heading
+gain and live cap during autonomous INIT. Driver Station and Dashboard show
+requested translation, startup budget, wheel power commands and measured speed.
 
 ## Curves, headings and joins
 

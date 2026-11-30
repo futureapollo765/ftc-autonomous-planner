@@ -8,6 +8,15 @@ import {
 
 const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} ≠ ${expected}`)
 
+test('cardinal wheels export exact axes for profile matching and tilted wheels keep their full orientation', () => {
+  const pods = [pod('sensorA', 2, 1.25, 0), pod('sensorB', 3.5, 1, Math.PI / 2)];
+  const origin = { x: 0, y: 0 };
+  const axes = trackingWheelModel(pods, origin).map(({cos,sin,signedOffset}) => [cos,sin,signedOffset]);
+  assert.deepEqual(axes, [[1,0,-1.25], [0,1,3.5]]);
+  pods[1].rollingDirection += Number.EPSILON;
+  assert.equal(trackingWheelModel(pods, origin)[1].cos, Math.cos(pods[1].rollingDirection));
+});
+
 function pod(name: string, x: number, y: number, angle: number, direction: 1 | -1 = 1): TrackingPod {
   return { name, x, y, rollingDirection: angle, direction, diameter: 2, countsPerRevolution: 8192, signedOffset: 999 }
 }

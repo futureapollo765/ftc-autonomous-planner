@@ -70,6 +70,45 @@ test('Pages preserves marker playback and downloads exactly the same Java bundle
   expect(errors).toEqual([]);
 });
 
+test('imported Pedro tuning retains signed double precision through editing, saving, reopening and export', async ({ page }) => {
+  const fixture = pedroExampleProject();
+  fixture.name = 'Precision round trip';
+  const calibration = fixture.pedroCalibration!;
+  calibration.forwardSecondaryP = 1 / 17;
+  calibration.strafeLinearBrake = -1 / 37;
+  calibration.headingQuadraticBrake = -1 / 53;
+  calibration.provenance = 'measured';
+  await page.goto('./');
+  const input = page.getByLabel('Load project file');
+  await input.setInputFiles({ name: 'precision.ftcplan.json', mimeType: 'application/json', buffer: Buffer.from(serializeProject(fixture)) });
+  await expect(page.getByLabel('Project name')).toHaveValue(fixture.name);
+  await page.getByRole('button', { name: 'Robot inspector', exact: true }).click();
+  await page.getByRole('tab', { name: /Tuning/ }).click();
+  for (const [field, value] of Object.entries(calibration)) {
+    if (typeof value === 'number') {
+      await expect(page.locator(`[data-path="pedroCalibration.${field}"] input`)).toHaveValue(String(value));
+    }
+  }
+  const fit = page.getByLabel('Heading quadratic brake (s²/rad)', { exact: true });
+  await fit.fill('-0.01');
+  await fit.fill(String(calibration.headingQuadraticBrake));
+  await page.getByRole('button', { name: 'Record Pedro as measured', exact: true }).click();
+  const profileId = page.getByLabel('Saved calibration profile ID');
+  await profileId.fill('1-invalid');
+  await expect(page.getByRole('button', {name: 'Export Java ↗'})).toBeDisabled();
+  await profileId.fill('bench-test');
+  fixture.pedroRuntime = {savedProfileId: 'bench-test'};
+  const bytes = await download(page, 'Save project');
+  expect(parseProject(bytes.toString())).toEqual(fixture);
+  await page.reload();
+  await input.setInputFiles({ name: 'precision.ftcplan.json', mimeType: 'application/json', buffer: bytes });
+  const archive = unzipSync(await download(page, 'Export Java ↗'));
+  expect(parseProject(strFromU8(archive['project.ftcplan.json']))).toEqual(fixture);
+  const local = await exportBundle(fixture);
+  expect(Object.keys(archive).sort()).toEqual(Object.keys(local).sort());
+  for (const [file, source] of Object.entries(local)) expect(strFromU8(archive[file])).toBe(source);
+});
+
 test('Pages handles denied storage and damaged drafts without losing downloadable projects', async ({ page }) => {
   await page.addInitScript(() => {
     Storage.prototype.setItem = () => { throw new DOMException('Storage disabled', 'QuotaExceededError'); };

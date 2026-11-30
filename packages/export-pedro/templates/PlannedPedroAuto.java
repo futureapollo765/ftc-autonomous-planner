@@ -1,95 +1,357 @@
 package org.firstinspires.ftc.teamcode.ftcplan;
 
+import com.acmerobotics.dashboard.FtcDashboard;
+import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
+import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
+import com.pedropathing.paths.PathSegment;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.OpModeManagerImpl;
+import com.qualcomm.robotcore.util.RobotLog;
+
+import java.util.concurrent.CancellationException;
+
 import static org.firstinspires.ftc.teamcode.ftcplan.PlannedPedroConfig.*;
 
+/** Runs the exported centered-field route; hardware/tuning setup is in INTEGRATION.md. */
 @Autonomous(name = "FTC Planner Pedro Autonomous", group = "Planner")
 public final class PlannedPedroAuto extends LinearOpMode {
-    @Override public void runOpMode() {
-        try (PlannerPedroRobot robot = new PlannerPedroRobot(hardwareMap, PlannedPedroRoute.startPose())) {
-            Path[] paths = PlannedPedroRoute.paths();
-            int[] kinds = PlannedPedroRoute.kinds();
-            double[] values = PlannedPedroRoute.values();
-            telemetry.addLine("Place chassis origin at the exported starting pose, then press Start.");
-            telemetry.update();
+    private PlannerPedroRobot robot;
+    private PlannedDevices devices;
+    private String phase = "INIT", error = "", operation = "Not started";
+    private long lastTelemetry;
+    private double timeoutSeconds, positionTolerance, headingTolerance, velocityTolerance;
+    private double headingLinearBrake, headingQuadraticBrake;
+    private double targetHeadingRadians;
+
+    @Override public void runOpMode() throws InterruptedException {
+        Throwable primary = null;
+        try {
+            runRoute();
+        } catch (RuntimeException | Error | InterruptedException failure) {
+            primary = failure;
+            throw failure;
+        } finally {
+            closeHardware(primary);
+        }
+    }
+
+    private void runRoute() throws InterruptedException {
+        Path[] paths = null;
+        int[] kinds = null;
+        double[] values = null;
+        String[] deviceIds = null, commands = null;
+        PlannedPedroRoute.Marker[][] markers = null;
+        try {
+            telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
+            telemetry.setMsTransmissionInterval(100);
+            try {
+                PlannedPedroConfig.validate();
+                timeoutSeconds = PATH_TIMEOUT_SECONDS;
+                positionTolerance = POSITION_TOLERANCE;
+                headingTolerance = HEADING_TOLERANCE;
+                velocityTolerance = VELOCITY_TOLERANCE;
+                targetHeadingRadians = PlannedPedroRoute.startPose().heading();
+                robot = new PlannerPedroRobot(hardwareMap, PlannedPedroRoute.startPose());
+                headingLinearBrake = robot.headingLinearBrake();
+                headingQuadraticBrake = robot.headingQuadraticBrake();
+                devices = new PlannedDevices(hardwareMap);
+                paths = PlannedPedroRoute.paths();
+                kinds = PlannedPedroRoute.kinds();
+                values = PlannedPedroRoute.values();
+                deviceIds = PlannedPedroRoute.deviceIds();
+                commands = PlannedPedroRoute.commands();
+                markers = PlannedPedroRoute.markers();
+                validateExport(paths, kinds, values, deviceIds, commands, markers);
+                phase = "READY";
+            } catch (RuntimeException failure) {
+                if (isStopSignal(failure)) throw failure;
+                reportFailure(failure);
+                closeHardware(failure);
+                publishTelemetry(true);
+            }
+
+            // Observe START even after an initialization failure. Do not return prematurely
+            // and hide the actual hardware/calibration error behind the SDK start warning.
+            while (true) {
+                throwIfStopped();
+                if (isStarted()) break;
+                publishTelemetry(true);
+                sleep(100);
+            }
+            throwIfStopped();
             waitForStart();
-            if (isStopRequested()) return;
+            throwIfStopped();
+            if (!error.isEmpty()) {
+                phase = "START BLOCKED: STOP, correct settings, INIT";
+                while (running()) {
+                    publishTelemetry(false);
+                    sleep(50);
+                }
+                return;
+            }
+
+            phase = "RUNNING";
+            if (!running()) return;
+            devices.start();
             robot.localizer.captureBaseline();
             int pathIndex = 0;
             for (int i = 0; i < kinds.length && running(); i++) {
+                operation = "Operation " + (i + 1) + " / " + kinds.length;
                 if (kinds[i] == 0) {
-                    Path path = paths[pathIndex++];
+                    Path path = paths[pathIndex];
+                    PlannedPedroRoute.MarkerCursor cursor =
+                            new PlannedPedroRoute.MarkerCursor(path, markers[pathIndex++]);
+                    if (!running()) break;
+                    robot.beginPath(); // Holding a pose during a previous wait cannot precharge the next path.
                     robot.follower.follow(path);
                     double started = seconds();
+                    cursor.advance(0, 0, this::running,
+                            marker -> devices.apply(marker.deviceId, marker.command, marker.value));
                     do {
                         tick(robot.follower);
+                        if (!running()) break;
                         checkTimeout(started);
+                        cursor.advance(robot.follower.pathIndex(), robot.follower.parametricCompletion(),
+                                this::running, marker -> devices.apply(marker.deviceId, marker.command, marker.value));
                     } while (running() && (robot.follower.isBusy() || !settled(robot.follower, path.endPose())));
                     if (running()) verifyEndpoint(robot.follower, path.endPose());
                 } else if (kinds[i] == 1) {
-                    turn(robot, values[i]);
+                    turn(values[i]);
                 } else if (kinds[i] == 2) {
+                    if (!running()) break;
+                    targetHeadingRadians = robot.follower.pose().heading();
                     robot.follower.hold(robot.follower.pose());
                     double until = seconds() + values[i];
                     while (running() && seconds() < until) tick(robot.follower);
-                } else throw new IllegalArgumentException("Unsupported route operation");
+                } else if (kinds[i] == 3) {
+                    if (running()) devices.apply(deviceIds[i], commands[i], values[i]);
+                }
+            }
+            if (running()) {
+                phase = "COMPLETE";
+                operation = "Exported route finished";
+                publishTelemetry(true);
+            }
+        } catch (RuntimeException failure) {
+            if (isStopSignal(failure)) throw failure;
+            reportFailure(failure);
+            closeHardware(failure); // Stop before telemetry or waiting to inspect a fault.
+            publishTelemetry(true);
+            while (running()) {
+                publishTelemetry(false);
+                sleep(50);
             }
         }
     }
 
-    private boolean running() { return opModeIsActive() && !Thread.currentThread().isInterrupted(); }
+    private void throwIfStopped() throws InterruptedException {
+        if (isStopRequested() || Thread.currentThread().isInterrupted()) {
+            throw new InterruptedException("Planner autonomous stopped");
+        }
+    }
+
+    private boolean running() {
+        return opModeIsActive() && !isStopRequested() && !Thread.currentThread().isInterrupted();
+    }
 
     private void tick(Follower follower) {
         if (!running()) return;
         follower.update();
-        idle();
+        if (!running()) return;
+        targetHeadingRadians = diagnosticTargetHeading(follower, targetHeadingRadians);
+        publishTelemetry(false);
+        sleep(10);
     }
 
-    private void turn(PlannerPedroRobot robot, double angle) {
+    static double diagnosticTargetHeading(Follower follower, double heldHeading) {
+        if (!follower.following()) return heldHeading;
+        PathSegment segment = follower.currentSegment();
+        if (segment != null) return segment.heading(follower.parametricCompletion());
+        // The tracker can empty one update before Follower switches FOLLOW to HOLD.
+        Path path = follower.currentPath();
+        return path == null ? heldHeading : path.endPose().heading();
+    }
+
+    private void turn(double angle) {
         Pose start = robot.follower.pose();
         double target = robot.localizer.totalHeading() + angle;
         double started = seconds();
         while (running()) {
             double remaining = target - robot.localizer.totalHeading();
-            if (Math.abs(remaining) <= HEADING_TOLERANCE) break;
-            // A bounded lookahead preserves explicit full turns despite normalized Pedro Pose headings.
+            if (Math.abs(remaining) <= headingTolerance) break;
+            // Bounded lookahead preserves explicit direction/full turns despite wrapped Pose headings.
             double increment = Math.copySign(Math.min(Math.abs(remaining), Math.PI / 3), remaining);
-            robot.follower.hold(new Pose(start.x(), start.y(), robot.follower.pose().heading() + increment));
+            targetHeadingRadians = robot.follower.pose().heading() + increment;
+            robot.follower.hold(new Pose(start.x(), start.y(), targetHeadingRadians));
             tick(robot.follower);
-            checkTimeout(started);
+            if (running()) checkTimeout(started);
         }
-        robot.follower.hold(new Pose(start.x(), start.y(), target));
-        if (!running()) return;
+        if (!running()) return; // Never issue a new hold after STOP.
+        Pose end = new Pose(start.x(), start.y(), target);
+        targetHeadingRadians = target;
+        robot.follower.hold(end);
         do {
             tick(robot.follower);
-            checkTimeout(started);
-        } while (running() && (robot.follower.isBusy() || !settled(robot.follower, new Pose(start.x(), start.y(), target))));
-        if (running()) verifyEndpoint(robot.follower, new Pose(start.x(), start.y(), target));
+            if (running()) checkTimeout(started);
+        } while (running() && (robot.follower.isBusy() || !settled(robot.follower, end)));
+        if (running()) verifyEndpoint(robot.follower, end);
     }
 
-    private static boolean settled(Follower follower, Pose expected) {
+    private boolean settled(Follower follower, Pose expected) {
         Pose actual = follower.pose();
-        double headingError = Math.atan2(Math.sin(expected.heading() - actual.heading()), Math.cos(expected.heading() - actual.heading()));
-        double angularSpeed = Math.abs(follower.twist().omega);
-        double angularStoppingDistance = angularSpeed * HEADING_LINEAR_BRAKE + angularSpeed * angularSpeed * HEADING_QUADRATIC_BRAKE;
-        return actual.distance(expected) <= POSITION_TOLERANCE && Math.abs(headingError) <= HEADING_TOLERANCE
-                && follower.velocity().linSpeed() <= VELOCITY_TOLERANCE && angularStoppingDistance <= HEADING_TOLERANCE;
+        double headingError = Math.atan2(Math.sin(expected.heading() - actual.heading()),
+                Math.cos(expected.heading() - actual.heading()));
+        return actual.distance(expected) <= positionTolerance && Math.abs(headingError) <= headingTolerance
+                && follower.velocity().linSpeed() <= velocityTolerance
+                && PlannerHeadingSettling.isSettled(follower.twist().omega,
+                        headingLinearBrake, headingQuadraticBrake, headingTolerance);
     }
 
-    private static void verifyEndpoint(Follower follower, Pose expected) {
+    private void verifyEndpoint(Follower follower, Pose expected) {
         Pose actual = follower.pose();
-        double error = Math.atan2(Math.sin(expected.heading() - actual.heading()), Math.cos(expected.heading() - actual.heading()));
-        if (actual.distance(expected) > POSITION_TOLERANCE || Math.abs(error) > HEADING_TOLERANCE) {
+        double headingError = Math.atan2(Math.sin(expected.heading() - actual.heading()),
+                Math.cos(expected.heading() - actual.heading()));
+        if (actual.distance(expected) > positionTolerance || Math.abs(headingError) > headingTolerance) {
             throw new IllegalStateException("Pedro ended outside the configured pose tolerance");
         }
     }
 
+    private static void validateExport(Path[] paths, int[] kinds, double[] values,
+                                       String[] ids, String[] commands, PlannedPedroRoute.Marker[][] markers) {
+        if (paths == null || kinds == null || values == null || ids == null || commands == null
+                || markers == null || values.length != kinds.length || ids.length != kinds.length
+                || commands.length != kinds.length || markers.length != paths.length) {
+            throw new IllegalArgumentException("Exported route arrays do not match");
+        }
+        int count = 0;
+        for (int i = 0; i < kinds.length; i++) {
+            if (kinds[i] < 0 || kinds[i] > 3 || !Double.isFinite(values[i])
+                    || (kinds[i] == 2 && values[i] < 0)) {
+                throw new IllegalArgumentException("Invalid exported route operation " + i);
+            }
+            if (kinds[i] == 0) count++;
+        }
+        if (count != paths.length) throw new IllegalArgumentException("Exported path count does not match operations");
+    }
+
+    private void reportFailure(RuntimeException failure) {
+        phase = "ERROR: STOP, fix, INIT";
+        error = failure.getClass().getSimpleName() + ": " + failure.getMessage();
+        RobotLog.ee("PlannedPedroAuto", failure, error);
+    }
+
+    private void closeHardware(Throwable original) {
+        RuntimeException failure = null;
+        try {
+            if (robot != null) robot.close();
+        } catch (RuntimeException cleanup) {
+            failure = cleanup;
+        } finally {
+            robot = null;
+            try {
+                if (devices != null) devices.close();
+            } catch (RuntimeException cleanup) {
+                if (failure == null) failure = cleanup;
+                else if (isStopSignal(cleanup) && !isStopSignal(failure)) {
+                    cleanup.addSuppressed(failure);
+                    failure = cleanup;
+                } else if (failure != cleanup) failure.addSuppressed(cleanup);
+            } finally {
+                devices = null;
+            }
+        }
+        if (failure != null) {
+            RobotLog.ee("PlannedPedroAuto", failure, "Cleanup failed; use physical power switch");
+            if (original == null) throw failure;
+            if (isStopSignal(failure) && !isStopSignal(original)) {
+                failure.addSuppressed(original);
+                throw failure;
+            }
+            if (original != failure) original.addSuppressed(failure);
+            error += "; output cleanup failed: " + failure.getMessage();
+        }
+    }
+
+    private void publishTelemetry(boolean force) {
+        long now = System.nanoTime();
+        if (!force && now - lastTelemetry < 100_000_000L) return;
+        lastTelemetry = now;
+        telemetry.addData("Planner phase", phase);
+        telemetry.addData("Error / action", error);
+        telemetry.addData("Operation", operation);
+        telemetry.addData("Drive names (STOP/INIT applies)", java.util.Arrays.toString(MOTOR_NAMES));
+        telemetry.addData("Wheel power cap", MAX_DRIVE_POWER);
+        telemetry.addData("Localization settings (STOP/INIT applies)", USE_TRACKING_WHEELS ? "Tracking wheels + IMU" : "Drive encoders + IMU (wheel slip causes drift)");
+        telemetry.addData("IMU settings (STOP/INIT applies)", IMU_USE_ARBITRARY_ORIENTATION
+                ? "Intrinsic ZYX degrees " + IMU_ROTATION_Z_DEGREES + " / "
+                    + IMU_ROTATION_Y_DEGREES + " / " + IMU_ROTATION_X_DEGREES
+                : LOGO_FACING + " / " + USB_FACING);
+        telemetry.addData("IMU mounting confirmed", IMU_ORIENTATION_CONFIRMED);
+        telemetry.addData("Pedro tuning", robot == null ? "Not initialized"
+                : robot.calibrationStatus());
+        Pose start = PlannedPedroRoute.startPose();
+        telemetry.addData("Start placement", "Centered field (%.2f, %.2f) in, heading %.2f deg from +X",
+                start.x(), start.y(), Math.toDegrees(start.heading()));
+        if (robot != null) {
+            Pose pose = robot.follower.pose();
+            telemetry.addData("Pose X/Y/heading", "%.2f / %.2f / %.1f deg",
+                    pose.x(), pose.y(), Math.toDegrees(pose.heading()));
+            PlannerHeadingControl heading = robot.headingControl();
+            telemetry.addData("Selected / effective heading kP", "%.6f / %.6f",
+                    heading.requestedP(), heading.effectiveP());
+            telemetry.addData("Heading deadband deg / feedback power limit", "%.3f / %.3f",
+                    heading.deadbandDegrees(), heading.maxFeedback());
+            telemetry.addData("Current / path-or-hold target heading deg", "%.3f / %.3f",
+                    Math.toDegrees(pose.heading()), Math.toDegrees(targetHeadingRadians));
+            double headingError = Math.atan2(Math.sin(targetHeadingRadians - pose.heading()),
+                    Math.cos(targetHeadingRadians - pose.heading()));
+            telemetry.addData("Target heading error deg", Math.toDegrees(headingError));
+            telemetry.addData("Foresight heading error deg",
+                    Math.toDegrees(robot.followerHeadingError()));
+            telemetry.addData("Angular velocity deg/s", Math.toDegrees(robot.follower.twist().omega));
+            telemetry.addData("Target / measured tangent speed in/s", "%.3f / %.3f",
+                    robot.targetSpeed(), robot.measuredTangentialSpeed());
+            telemetry.addData("Route speed limit in/s / selected coast kV", "%.3f / %.6f",
+                    robot.velocityLimit(), robot.coastKV());
+            telemetry.addData("Startup translation budget / power per second", "%.3f / %.3f",
+                    robot.startupPowerBudget(), robot.startupPowerRate());
+            telemetry.addData("Native measured-speed acceleration gate", "Disabled; elapsed-time startup ramp");
+            telemetry.addData("Braking", robot.isBraking());
+            DrivePowers requested = robot.requestedDrivePowers();
+            DrivePowers applied = robot.appliedDrivePowers();
+            telemetry.addData("Requested forward / left / CCW", "%.4f / %.4f / %.4f",
+                    requested.forward(), requested.strafe(), requested.turn());
+            telemetry.addData("Applied after ramp/cap forward / left / CCW", "%.4f / %.4f / %.4f",
+                    applied.forward(), applied.strafe(), applied.turn());
+            double[] wheelPowers = robot.commandedWheelPowers();
+            String[] positions = {"Front left", "Front right", "Back left", "Back right"};
+            double peakPower = 0;
+            for (int i = 0; i < positions.length; i++) {
+                telemetry.addData(positions[i] + " commanded power", wheelPowers[i]);
+                peakPower = Math.max(peakPower, Math.abs(wheelPowers[i]));
+            }
+            telemetry.addData("Peak motor command / permitted cap", "%.4f / %.4f", peakPower, MAX_DRIVE_POWER);
+            if ("RUNNING".equals(phase)) {
+                telemetry.addData("Follower mode / busy / segment / progress", "%s / %s / %d / %.3f",
+                        robot.follower.mode(), robot.follower.isBusy(), robot.follower.pathIndex(),
+                        robot.follower.parametricCompletion());
+            }
+        }
+        telemetry.update();
+    }
+
+    private static boolean isStopSignal(Throwable error) {
+        return error instanceof OpModeManagerImpl.ForceStopException || error instanceof CancellationException
+                || error instanceof InterruptedException;
+    }
+
     private static double seconds() { return System.nanoTime() * 1e-9; }
-    private static void checkTimeout(double started) {
-        if (seconds() - started > PATH_TIMEOUT_SECONDS) throw new IllegalStateException("Pedro motion timed out");
+
+    private void checkTimeout(double started) {
+        if (seconds() - started > timeoutSeconds) throw new IllegalStateException("Pedro motion timed out");
     }
 }

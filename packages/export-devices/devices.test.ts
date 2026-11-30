@@ -25,6 +25,7 @@ export function deviceTestProject(): Project {
 }
 
 const doubles: Record<string,string> = {
+  'com/qualcomm/robotcore/eventloop/opmode/OpModeManagerImpl.java': 'package com.qualcomm.robotcore.eventloop.opmode; public class OpModeManagerImpl { public static class ForceStopException extends RuntimeException {} }',
   'com/qualcomm/robotcore/hardware/DcMotorSimple.java': `package com.qualcomm.robotcore.hardware; public interface DcMotorSimple { enum Direction {FORWARD, REVERSE} void setDirection(Direction direction); }`,
   'com/qualcomm/robotcore/hardware/DcMotor.java': `package com.qualcomm.robotcore.hardware; public interface DcMotor extends DcMotorSimple {enum RunMode{RUN_USING_ENCODER,RUN_WITHOUT_ENCODER} enum ZeroPowerBehavior{BRAKE,FLOAT} void setPower(double value);void setMode(RunMode mode);void setZeroPowerBehavior(ZeroPowerBehavior value);}`,
   'com/qualcomm/robotcore/hardware/DcMotorEx.java': `package com.qualcomm.robotcore.hardware; public interface DcMotorEx extends DcMotor {void setVelocity(double value);void setVelocityPIDFCoefficients(double p,double i,double d,double f);}`,
@@ -40,8 +41,9 @@ public class DevicesHarness {
  static class Motor implements DcMotorEx {
   double power=.33,velocity=450;Direction direction;RunMode mode;ZeroPowerBehavior zero;double[] pidf;
   int powerWrites,directionWrites;boolean failStop;
-  public void setPower(double value){power=value;powerWrites++;}
-  public void setVelocity(double value){if(failStop&&value==0)throw new IllegalStateException("Controller disconnected");velocity=value;}
+  RuntimeException velocityStopFailure,powerStopFailure;
+  public void setPower(double value){power=value;powerWrites++;if(value==0 && powerStopFailure!=null)throw powerStopFailure;}
+  public void setVelocity(double value){if(value==0 && velocityStopFailure!=null)throw velocityStopFailure;if(failStop&&value==0)throw new IllegalStateException("Controller disconnected");velocity=value;}
   public void setDirection(Direction value){direction=value;directionWrites++;}
   public void setMode(RunMode value){mode=value;}
   public void setZeroPowerBehavior(ZeroPowerBehavior value){zero=value;}
@@ -52,6 +54,13 @@ public class DevicesHarness {
  static HardwareMap map(){HardwareMap m=new HardwareMap();for(String name:new String[]{"frontLeft","frontRight","backLeft","backRight","intakeMotor","flywheelMotor","parallel","perpendicular"})m.devices.put(name,new Motor());m.devices.put("imu",new IMU(){});m.devices.put("clawServo",new PosServo());m.devices.put("holdServo",new PosServo());m.devices.put("feederServo",new ContinuousServo());return m;}
  static Motor motor(HardwareMap m,String name){return (Motor)m.devices.get(name);}
  static PosServo servo(HardwareMap m,String name){return (PosServo)m.devices.get(name);}
+ static void invalid(String id,String command,double value){
+  HardwareMap m=map();PlannedDevices d=new PlannedDevices(m);d.start();
+  d.apply("intake","power",.6);d.apply("flywheel","velocity",3000);
+  rejected(()->d.apply(id,command,value));
+  near(motor(m,"intakeMotor").power,0);near(motor(m,"flywheelMotor").velocity,0);
+  rejected(()->d.apply("intake","power",.1));
+ }
  static void near(double actual,double expected){if(Math.abs(actual-expected)>1e-8)throw new AssertionError(actual+" != "+expected);}
  static void yes(boolean condition){if(!condition)throw new AssertionError();}
  static void rejected(Runnable action){try{action.run();throw new AssertionError("Command accepted");}catch(IllegalArgumentException|IllegalStateException expected){}}
@@ -64,13 +73,19 @@ public class DevicesHarness {
   rejected(()->d.apply("intake","power",.4));near(motor(m,"intakeMotor").power,0);
   d.start();d.apply("intake","power",-.3);d.apply("flywheel","velocity",3000);d.apply("claw","position",.8);d.apply("hold","position",.72);d.apply("feeder","power",-.5);
   near(motor(m,"intakeMotor").power,-.3);near(motor(m,"flywheelMotor").velocity,1400);near(servo(m,"clawServo").position,.8);near(((ContinuousServo)m.devices.get("feederServo")).power,-.5);
-  rejected(()->d.apply("intake","power",.8));rejected(()->d.apply("flywheel","velocity",6001));rejected(()->d.apply("claw","position",1));
-  rejected(()->d.apply("feeder","power",-.7));rejected(()->d.apply("flywheel","power",.4));rejected(()->d.apply("intake","power",Double.NaN));rejected(()->d.apply("disabled","power",.1));rejected(()->d.apply("hold","stop",0));
-  near(motor(m,"intakeMotor").power,-.3);near(motor(m,"flywheelMotor").velocity,1400);
+  invalid("intake","power",.8);invalid("flywheel","velocity",6001);invalid("claw","position",1);
+  invalid("feeder","power",-.7);invalid("flywheel","power",.4);invalid("intake","power",Double.NaN);invalid("disabled","power",.1);invalid("hold","stop",0);
   d.apply("flywheel","stop",0);near(motor(m,"flywheelMotor").velocity,0);near(motor(m,"flywheelMotor").power,0);
   d.apply("flywheel","velocity",1200);motor(m,"flywheelMotor").failStop=true;
-  d.close();near(motor(m,"intakeMotor").power,0);near(motor(m,"flywheelMotor").power,0);near(((ContinuousServo)m.devices.get("feederServo")).power,0);near(servo(m,"clawServo").position,.2);near(servo(m,"holdServo").position,.72);
+  rejected(d::close);near(motor(m,"intakeMotor").power,0);near(motor(m,"flywheelMotor").power,0);near(((ContinuousServo)m.devices.get("feederServo")).power,0);near(servo(m,"clawServo").position,.2);near(servo(m,"holdServo").position,.72);
   int writes=servo(m,"clawServo").writes;d.close();yes(servo(m,"clawServo").writes==writes);rejected(()->d.apply("intake","power",.1));
+  HardwareMap stopMap=map();PlannedDevices stopping=new PlannedDevices(stopMap);stopping.start();
+  stopping.apply("feeder","power",.5);
+  RuntimeException signal=new com.qualcomm.robotcore.eventloop.opmode.OpModeManagerImpl.ForceStopException();
+  Motor stoppingMotor=motor(stopMap,"flywheelMotor");stoppingMotor.velocityStopFailure=signal;
+  stoppingMotor.powerStopFailure=new IllegalStateException("Power disconnected");
+  try {stopping.close();throw new AssertionError();} catch(RuntimeException e){yes(e==signal);yes(e.getSuppressed()[0]==stoppingMotor.powerStopFailure);}
+  near(((ContinuousServo)stopMap.devices.get("feederServo")).power,0);
   HardwareMap cold=map();new PlannedDevices(cold).close();yes(servo(cold,"clawServo").writes==0);
   HardwareMap broken=map();broken.devices.remove("feederServo");rejected(()->new PlannedDevices(broken));near(motor(broken,"intakeMotor").power,0);near(motor(broken,"flywheelMotor").velocity,0);yes(servo(broken,"clawServo").writes==0);
   HardwareMap alias=map();Motor protectedMotor=motor(alias,"frontLeft");alias.devices.put("intakeMotor",protectedMotor);rejected(()->new PlannedDevices(alias));near(protectedMotor.power,.33);yes(protectedMotor.directionWrites==0);yes(protectedMotor.powerWrites==0);
@@ -89,8 +104,15 @@ test('generated mechanism runtime enforces lifecycle, limits, units, aliases and
       const project=deviceTestProject();
       if(tracking)project.robot.localization.type='tracking-wheels';
       const directory=join(temp,tracking?'tracking':'drive');await mkdir(directory,{recursive:true});
+      const config = `package org.firstinspires.ftc.teamcode.ftcplan;
+        public class PlannedPedroConfig {
+          public static String[] MOTOR_NAMES={"frontLeft","frontRight","backLeft","backRight"};
+          public static String IMU_NAME="imu";
+          public static String[] POD_NAMES={"parallel","perpendicular"};
+          public static boolean USE_TRACKING_WHEELS=${tracking};
+        }`;
       const sources:string[]=[];
-      for(const [file,source] of Object.entries({...doubles,'DevicesHarness.java':harness,'PlannedDevices.java':Object.values(deviceJavaFiles(project))[0]})) {
+      for(const [file,source] of Object.entries({...doubles,'PlannedPedroConfig.java':config,'DevicesHarness.java':harness,'PlannedDevices.java':Object.values(deviceJavaFiles(project))[0]})) {
         const path=join(directory,file);await mkdir(dirname(path),{recursive:true});await writeFile(path,source);sources.push(path);
       }
       execFileSync(java('javac'),['--release','8','-d',directory,...sources],{stdio:'pipe'});
@@ -100,7 +122,7 @@ test('generated mechanism runtime enforces lifecycle, limits, units, aliases and
   } finally {await rm(temp,{recursive:true,force:true});}
 });
 
-test('both exporters bind enabled devices, split motion at commands and preserve legacy bundle counts', async () => {
+test('both exporters bind enabled devices, split motion at commands and support empty registries', async () => {
   const project=deviceTestProject();
   project.routine.steps=[{type:'device',deviceId:'flywheel',command:'velocity',value:2400},{type:'line',x:-20,y:-40},{type:'device',deviceId:'intake',command:'power',value:.5},{type:'wait',seconds:1},{type:'device',deviceId:'flywheel',command:'stop'}];
   const prefix='TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/';
@@ -110,7 +132,7 @@ test('both exporters bind enabled devices, split motion at commands and preserve
     assert.ok(bundle[prefix+'PlannedDevices.java']);
     assert.doesNotMatch(bundle[prefix+'PlannedDevices.java'],/missingDisabled/);
     const auto=bundle[prefix+(pedro?'PlannedPedroAuto.java':'PlannedAuto.java')];
-    assert.match(auto,/PlannedDevices devices = new PlannedDevices/);
+    assert.match(auto,/devices = new PlannedDevices/);
     assert.ok(auto.indexOf('waitForStart()')<auto.indexOf('devices.start()'));
     assert.match(auto,/devices.apply/);
     const route=bundle[prefix+(pedro?'PlannedPedroRoute.java':'PlannedRoute.java')];
@@ -118,7 +140,9 @@ test('both exporters bind enabled devices, split motion at commands and preserve
     assert.match(bundle['INTEGRATION.md'],/commanded states only/);
   }
   const empty=pedroExampleProject();empty.robot.devices=[];
-  assert.equal(Object.keys(await exportPedroBundle(empty)).length,10);
+  const emptyRegistry = (await exportPedroBundle(empty))[prefix+'PlannedDevices.java'];
+  assert.ok(emptyRegistry);
+  assert.doesNotMatch(emptyRegistry, /bind(?:Motor|Servo|ContinuousServo)\(map,/);
   empty.exportTarget='roadrunner-1.0';empty.routine.steps=[{type:'line',x:0,y:-40}];
   assert.equal(Object.keys(await exportRoadRunnerBundle(empty)).length,9);
 });

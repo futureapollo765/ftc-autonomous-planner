@@ -95,3 +95,14 @@ test('drive encoder exports retain the legacy localization mode', async () => {
   assert.match(bundle[packagePath + 'PlannedRobotConfig.java'], /POD_NAMES = new String\[\]\{\}/);
   assert.equal(Object.keys(bundle).length, 9);
 });
+
+test('Road Runner uses the same intrinsic ZYX mount when switching backends', async () => {
+  const project = trackingProject();
+  Object.assign(project.robot.imu, {mountingMode: 'arbitrary', rotationDegrees: {z: -82, y: 11, x: 32.5}, orientationConfirmed: true});
+  const bundle = await exportBundle(acknowledgeCalibration(project, 'measured'));
+  const config = bundle[packagePath + 'PlannedRobotConfig.java'];
+  assert.match(config, /USE_ARBITRARY_IMU_MOUNT = true/);
+  assert.match(config, /IMU_ROTATION_Z_DEGREES = -82\.0/);
+  assert.match(config, /IMU_ROTATION_X_DEGREES = 32\.5/);
+  assert.match(bundle[packagePath + 'PlannerMecanumDrive.java'], /RevHubOrientationOnRobot\.zyxOrientation\(/);
+});

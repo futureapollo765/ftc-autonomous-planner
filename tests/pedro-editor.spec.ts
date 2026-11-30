@@ -45,7 +45,7 @@ test('default Pedro project edits smooth curves, plays, restores and exports rea
   await page.getByLabel('Load project file').setInputFiles({ name: 'restored.ftcplan.json', mimeType: 'application/json', buffer: savedBytes });
   await expect(page.getByLabel('Start X (in)')).toHaveValue('-48');
   const archive = unzipSync(await download(page, /Export Java/));
-  expect(Object.keys(archive)).toHaveLength(10);
+  expect(Object.keys(archive)).toEqual(expect.arrayContaining([prefix + 'PlannerHeadingControl.java', prefix + 'PlannerDriveRamp.java', prefix + 'PlannerSensorCheck.java']));
   expect(strFromU8(archive[prefix + 'PlannedPedroRoute.java'])).toContain('new CompoundPath');
   expect(strFromU8(archive[prefix + 'PlannedPedroRoute.java'])).toContain('.linear(0.0, 1.5707963267948966)');
   expect(strFromU8(archive[prefix + 'PlannedPedroConfig.java'])).toContain('USE_TRACKING_WHEELS = false');
@@ -86,7 +86,7 @@ test('Pedro uses manually configured arbitrary odometry offsets and independent 
   await page.getByRole('tab', { name: /Tuning/ }).click();
   await page.getByRole('button', { name: 'Record Pedro as assumed' }).click();
   await expect(exportButton).toBeEnabled();
-  await page.getByLabel('Heading P (power/rad)', { exact: true }).fill('2');
+  await page.getByLabel('Raw heading P (power/rad)', { exact: true }).fill('2');
   await expect(exportButton).toBeDisabled();
   await page.getByRole('button', { name: 'Record Pedro as assumed' }).click();
   const archive = unzipSync(await download(page, /Export Java/));

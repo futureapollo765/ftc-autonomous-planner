@@ -177,7 +177,7 @@ public final class MarkerHarness {
     assert.match(execFileSync('java',['-cp',[temp,dependency].join(delimiter),'MarkerHarness'],{encoding:'utf8'}), /marker lifecycle passed/);
     const bundle = await exportPedroBundle(projectWithMarkers());
     const auto = bundle['TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/PlannedPedroAuto.java'];
-    assert.ok(auto.indexOf('markers.advance(0, 0') < auto.indexOf('tick(robot.follower)'));
-    assert.match(auto,/checkTimeout\(started\);\s+markers.advance\(robot.follower.pathIndex\(\), robot.follower.parametricCompletion\(\), this::running/);
+    assert.match(auto, /cursor\.advance\(0, 0[\s\S]*?tick\(robot\.follower\)/);
+    assert.match(auto,/checkTimeout\(started\);\s+cursor.advance\(robot.follower.pathIndex\(\), robot.follower.parametricCompletion\(\),\s+this::running/);
   } finally { await rm(temp,{recursive:true,force:true}); }
 });

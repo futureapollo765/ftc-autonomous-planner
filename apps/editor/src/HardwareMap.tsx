@@ -42,20 +42,22 @@ export function HardwareMap({ project, onChange, onNotify, onOpenWheel, onOpenIm
       }
     }),
     {
-      key: 'imu', kind: 'IMU', label: 'IMU', name: imu.name, detail: `Logo ${imu.logoFacing.toLowerCase()} · USB ${imu.usbFacing.toLowerCase()}`,
-      path: 'robot.imu.name', rename: (draft, name) => { draft.robot.imu.name = name },
+      key: 'imu', kind: 'IMU', label: 'IMU', name: imu.name, detail: imu.mountingMode === 'arbitrary'
+        ? `Intrinsic ZYX · ${imu.rotationDegrees?.z ?? '—'}°, ${imu.rotationDegrees?.y ?? '—'}°, ${imu.rotationDegrees?.x ?? '—'}°`
+        : `Logo ${imu.logoFacing.toLowerCase()} · USB ${imu.usbFacing.toLowerCase()}`,
+      path: 'robot.imu.name', rename: (draft, name) => { draft.robot.imu.name = name; draft.robot.imu.orientationConfirmed = false },
       open: onOpenImu, openLabel: 'Open IMU mounting settings',
     },
     ...localization.pods.map((pod, index): Row => ({
       key: `pod-${index}`, kind: 'Encoder', label: `Odometry O${index + 1}`, name: pod.name,
-      detail: podsActive ? undefined : 'Not used by drive-encoder localization', inactive: !podsActive,
+      detail: [pod.encoderSource && `${pod.encoderSource.hub} · encoder ${pod.encoderSource.channel ?? '—'}`, !podsActive && 'Inactive'].filter(Boolean).join(' · '), inactive: !podsActive,
       path: `robot.localization.pods.${index}.name`, rename: (draft, name) => { draft.robot.localization.pods[index].name = name },
       open: () => onOpenPod(index), openLabel: `Open odometry wheel ${index + 1} settings`,
     })),
     ...devices.map((device, index): Row => ({
       key: device.id, kind: device.kind === 'servo' ? 'Servo' : device.kind === 'continuous-servo' ? 'CR servo' : 'Motor',
       label: `D${index + 1} · ${device.label || 'Unnamed'}`, name: device.hardwareName,
-      detail: device.enabled ? undefined : 'Disabled — not bound in exported code', inactive: !device.enabled,
+      detail: [device.hub, device.port !== undefined && `port ${device.port}`, !device.enabled && 'Disabled'].filter(Boolean).join(' · '), inactive: !device.enabled,
       path: `robot.devices.${index}.hardwareName`, rename: (draft, name) => { const item = draft.robot.devices?.[index]; if (item) item.hardwareName = name },
       open: () => onOpenDevice(device.id), openLabel: `Open ${device.label || 'device'} settings`,
     })),
@@ -68,7 +70,7 @@ export function HardwareMap({ project, onChange, onNotify, onOpenWheel, onOpenIm
     const width = Math.max(...rows.map(row => row.kind.length))
     const text = [
       `# Robot Controller configuration — ${project.name}`,
-      ...rows.filter(row => !row.inactive).map(row => `${row.kind.padEnd(width)}  ${row.name || '(unnamed)'}  # ${row.label}`),
+      ...rows.filter(row => !row.inactive).map(row => `${row.kind.padEnd(width)}  ${row.name || '(unnamed)'}  # ${[row.label,row.detail].filter(Boolean).join(' · ')}`),
     ].join('\n')
     try {
       await navigator.clipboard.writeText(text)

@@ -34,4 +34,5 @@ Thumbs.db
 *.jks
 *.keystore
 *.ftcplan.json
-!examples/*.ftcplan.json
+!examples/biobuzz-pedro.ftcplan.json
+!examples/mecanum.ftcplan.json

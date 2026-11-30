@@ -113,6 +113,7 @@ export function describeIssue(issue: Issue, project: Project): DescribedIssue {
   if (root === 'limits') return { ...base, area: 'Tuning', location: 'Motion limits', setting: group ? humanize(group) : undefined, target: target({ tab: 'robot', section: 'tuning' }) }
   if (root === 'calibration') return { ...base, area: 'Tuning', location: 'Drive calibration', setting: group ? humanize(group) : undefined, target: target({ tab: 'robot', section: 'tuning' }) }
   if (root === 'pedroCalibration') return { ...base, area: 'Tuning', location: 'Pedro tuning', setting: group ? humanize(group) : undefined, target: target({ tab: 'robot', section: 'tuning' }) }
+  if (root === 'pedroRuntime') return { ...base, area: 'Tuning', location: 'Autonomous behavior', setting: group ? humanize(group) : undefined, target: target({ tab: 'robot', section: 'tuning' }) }
   if (root === 'field') return { ...base, area: 'Field', location: 'Field & display', setting: group ? humanize(group) : undefined, target: target({ tab: 'route' }) }
   if (root === 'routine') {
     if (group === 'start') return { ...base, area: 'Route', location: 'Starting pose', target: target({ tab: 'route', step: -1 }) }

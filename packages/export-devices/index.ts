@@ -19,9 +19,9 @@ Motor power and continuous-servo power use -1 to +1 within the configured limit.
 Stop, interruption, failure and normal completion attempt to zero all owned motor and continuous-servo outputs independently. Positional servos hold their last position unless a stop position was explicitly configured. That stop position applies only after Start, including normal completion. Positional limits use the logical 0..1 range after the configured servo direction; they do not establish physical clearance or angle calibration. Device mounting markers are visual references and do not change drivetrain localization.
 `;
 
-export function deviceJavaFiles(project: Project): Record<string,string> {
-  if (!hasEnabledDevices(project)) return {};
-  const devices = project.robot.devices!.filter(device => device.enabled);
+export function deviceJavaFiles(project: Project, includeEmpty = false): Record<string,string> {
+  if (!includeEmpty && !hasEnabledDevices(project)) return {};
+  const devices = (project.robot.devices ?? []).filter(device => device.enabled);
   const reserved = [...WHEEL_ROLES.map(role => project.robot.drive.motors[role].name),
     ...(project.robot.localization.type === 'drive-encoders' ? [] : project.robot.localization.pods.map(pod => pod.name))];
   const bindings = devices.map(device => {
@@ -33,8 +33,19 @@ export function deviceJavaFiles(project: Project): Record<string,string> {
     if (device.kind === 'servo') return `            bindServo(map, ${common}, ${number(device.minPosition)}, ${number(device.maxPosition)}, ${device.stopPosition === null ? 'null' : number(device.stopPosition)});`;
     return `            bindContinuousServo(map, ${common}, ${number(device.maxPower)});`;
   });
+  const pedro = project.exportTarget === 'pedro-3.0';
+  const configImport = pedro ? 'import static org.firstinspires.ftc.teamcode.ftcplan.PlannedPedroConfig.*;\n' : '';
+  const reservations = pedro ? `            // Reserve only hardware actually used by the selected localizer.
+            for (String name : MOTOR_NAMES.clone()) claimed.add(required(map, DcMotorEx.class, name));
+            if (USE_TRACKING_WHEELS) {
+                for (String name : POD_NAMES.clone()) claimed.add(required(map, DcMotorEx.class, name));
+            }
+            claimed.add(required(map, IMU.class, IMU_NAME));` : `            for (String name : new String[]{${[...new Set(reserved)].map(name => JSON.stringify(name)).join(', ')}})
+                claimed.add(required(map, DcMotorEx.class, name));
+            claimed.add(required(map, IMU.class, ${JSON.stringify(project.robot.imu.name)}));`;
   return {[`${javaDirectory}PlannedDevices.java`]: `package org.firstinspires.ftc.teamcode.ftcplan;
 
+import com.qualcomm.robotcore.eventloop.opmode.OpModeManagerImpl;
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
@@ -47,9 +58,15 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+${configImport}
 
 /** Explicitly configured mechanism outputs. Commands latch until changed or cleanup. */
 public final class PlannedDevices implements AutoCloseable {
+    interface DeviceLookup {
+        <T> T get(Class<T> type, String name);
+    }
+
     private interface Output {
         void apply(String command, double value);
         void stop(boolean started);
@@ -60,15 +77,32 @@ public final class PlannedDevices implements AutoCloseable {
     private boolean closed;
 
     public PlannedDevices(HardwareMap map) {
+        this(new DeviceLookup() {
+            @Override public <T> T get(Class<T> type, String name) {
+                return map.get(type, name);
+            }
+        });
+    }
+
+    PlannedDevices(DeviceLookup map) {
         try {
-            // Look up reserved devices before acquiring any outputs; aliases must not reconfigure them.
-            for (String name : new String[]{${[...new Set(reserved)].map(name => JSON.stringify(name)).join(', ')}})
-                claimed.add(map.get(DcMotorEx.class, name));
-            claimed.add(map.get(IMU.class, ${JSON.stringify(project.robot.imu.name)}));
+${reservations}
 ${bindings.join('\n')}
         } catch (RuntimeException | Error error) {
-            close();
+            closeAfterFailure(error);
             throw error;
+        }
+    }
+
+    private static <T> T required(DeviceLookup map, Class<T> type, String name) {
+        try {
+            T device = map.get(type, name);
+            if (device == null) throw new IllegalArgumentException("Device not found");
+            return device;
+        } catch (RuntimeException error) {
+            if (isStopSignal(error)) throw error;
+            throw new IllegalArgumentException("Required " + type.getSimpleName() + " '" + name
+                    + "' missing/wrong type in the active robot configuration", error);
         }
     }
 
@@ -79,10 +113,15 @@ ${bindings.join('\n')}
 
     public void apply(String id, String command, double value) {
         if (!started || closed) throw new IllegalStateException("Device commands require an active started controller");
-        if (!Double.isFinite(value)) throw new IllegalArgumentException("Non-finite device command");
-        Output output = outputs.get(id);
-        if (output == null) throw new IllegalArgumentException("Unknown or disabled device: " + id);
-        output.apply(command, value);
+        try {
+            if (!Double.isFinite(value)) throw new IllegalArgumentException("Non-finite device command");
+            Output output = outputs.get(id);
+            if (output == null) throw new IllegalArgumentException("Unknown or disabled device: " + id);
+            output.apply(command, value);
+        } catch (RuntimeException | Error error) {
+            closeAfterFailure(error);
+            throw error;
+        }
     }
 
     private void claim(String id, Object device, Output output) {
@@ -101,10 +140,10 @@ ${bindings.join('\n')}
             throw new IllegalArgumentException("Device command exceeds configured limits");
     }
 
-    private void bindMotor(HardwareMap map, String id, String name, int sign, final boolean velocity,
+    private void bindMotor(DeviceLookup map, String id, String name, int sign, final boolean velocity,
             final double maxPower, final double counts, final double maxRpm,
             DcMotor.ZeroPowerBehavior zeroBehavior, double[] pidf) {
-        final DcMotorEx motor = map.get(DcMotorEx.class, name);
+        final DcMotorEx motor = required(map, DcMotorEx.class, name);
         Output output = new Output() {
             public void apply(String command, double value) {
                 if ("stop".equals(command)) { stop(true); return; }
@@ -120,8 +159,12 @@ ${bindings.join('\n')}
             }
             public void stop(boolean ignored) {
                 // Try both operations even if a disconnected controller rejects one.
-                try { if (velocity) motor.setVelocity(0); }
-                finally { motor.setPower(0); }
+                RuntimeException failure = null;
+                if (velocity) {
+                    try { motor.setVelocity(0); } catch (RuntimeException error) { failure = error; }
+                }
+                try { motor.setPower(0); } catch (RuntimeException error) { failure = combine(failure, error); }
+                if (failure != null) throw failure;
             }
         };
         claim(id, motor, output);
@@ -135,8 +178,8 @@ ${bindings.join('\n')}
         }
     }
 
-    private void bindContinuousServo(HardwareMap map, String id, String name, int sign, final double maxPower) {
-        final CRServo servo = map.get(CRServo.class, name);
+    private void bindContinuousServo(DeviceLookup map, String id, String name, int sign, final double maxPower) {
+        final CRServo servo = required(map, CRServo.class, name);
         claim(id, servo, new Output() {
             public void apply(String command, double value) {
                 if ("stop".equals(command)) { stop(true); return; }
@@ -150,9 +193,9 @@ ${bindings.join('\n')}
         servo.setDirection(direction(sign));
     }
 
-    private void bindServo(HardwareMap map, String id, String name, int sign,
+    private void bindServo(DeviceLookup map, String id, String name, int sign,
             final double minimum, final double maximum, final Double stopPosition) {
-        final Servo servo = map.get(Servo.class, name);
+        final Servo servo = required(map, Servo.class, name);
         claim(id, servo, new Output() {
             public void apply(String command, double value) {
                 if ("stop".equals(command)) {
@@ -172,9 +215,43 @@ ${bindings.join('\n')}
     @Override public void close() {
         if (closed) return;
         closed = true;
+        RuntimeException failure = null;
         for (Output output : outputs.values()) {
-            try { output.stop(started); } catch (RuntimeException ignored) { }
+            try {
+                output.stop(started);
+            } catch (RuntimeException error) {
+                failure = combine(failure, error);
+            }
         }
+        if (failure != null) throw failure;
+    }
+
+    // SDK stop signals take priority. Keep other controller failures for diagnostics.
+    private static RuntimeException combine(RuntimeException first, RuntimeException next) {
+        if (first == null || first == next) return next;
+        if (isStopSignal(next) && !isStopSignal(first)) {
+            next.addSuppressed(first);
+            return next;
+        }
+        first.addSuppressed(next);
+        return first;
+    }
+
+    private void closeAfterFailure(Throwable error) {
+        try {
+            close();
+        } catch (RuntimeException stopError) {
+            if (isStopSignal(stopError) && !isStopSignal(error)) {
+                stopError.addSuppressed(error);
+                throw stopError;
+            }
+            if (error != stopError) error.addSuppressed(stopError);
+        }
+    }
+
+    private static boolean isStopSignal(Throwable error) {
+        return error instanceof OpModeManagerImpl.ForceStopException
+                || error instanceof CancellationException;
     }
 }
 `};

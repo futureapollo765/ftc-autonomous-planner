@@ -11,11 +11,13 @@ import { exportPedroBundle } from './index.ts';
 // Hardware doubles exercise sign, overflow, offset and SE(2) integration deterministically.
 // fixtures/pedro/check.mjs independently compiles the complete export against the real FTC SDK.
 const doubles: Record<string,string> = {
+  'com/acmerobotics/dashboard/config/Config.java': `package com.acmerobotics.dashboard.config; public @interface Config {}`,
+  'com/qualcomm/robotcore/eventloop/opmode/OpModeManagerImpl.java': `package com.qualcomm.robotcore.eventloop.opmode; public class OpModeManagerImpl { public static class ForceStopException extends RuntimeException {} }`,
   'com/qualcomm/robotcore/hardware/DcMotorSimple.java': `package com.qualcomm.robotcore.hardware; public interface DcMotorSimple { enum Direction {FORWARD, REVERSE} Direction getDirection(); }`,
   'com/qualcomm/robotcore/hardware/DcMotorEx.java': `package com.qualcomm.robotcore.hardware; public interface DcMotorEx extends DcMotorSimple { int getCurrentPosition(); }`,
-  'com/qualcomm/robotcore/hardware/HardwareMap.java': `package com.qualcomm.robotcore.hardware; public class HardwareMap { public final java.util.Map<String,Object> devices=new java.util.HashMap<>(); public <T> T get(Class<T> type,String name){return type.cast(devices.get(name));} }`,
+  'com/qualcomm/robotcore/hardware/HardwareMap.java': `package com.qualcomm.robotcore.hardware; public class HardwareMap { public final java.util.Map<String,Object> devices=new java.util.HashMap<>(); public <T> T get(Class<T> type,String name){return type.cast(devices.get(name));} public <T> java.util.List<T> getAll(Class<T> type){return java.util.Collections.emptyList();} public java.util.Set<String> getNamesOf(Object device){return java.util.Collections.emptySet();} }`,
   'com/qualcomm/robotcore/hardware/IMU.java': `package com.qualcomm.robotcore.hardware; import com.qualcomm.hardware.rev.RevHubOrientationOnRobot; import org.firstinspires.ftc.robotcore.external.navigation.YawPitchRollAngles; public interface IMU { class Parameters {public Parameters(RevHubOrientationOnRobot mount){}} boolean initialize(Parameters p); YawPitchRollAngles getRobotYawPitchRollAngles(); }`,
-  'com/qualcomm/hardware/rev/RevHubOrientationOnRobot.java': `package com.qualcomm.hardware.rev; public class RevHubOrientationOnRobot { public enum LogoFacingDirection {UP,DOWN,FORWARD,BACKWARD,LEFT,RIGHT} public enum UsbFacingDirection {UP,DOWN,FORWARD,BACKWARD,LEFT,RIGHT} public RevHubOrientationOnRobot(LogoFacingDirection a,UsbFacingDirection b){} }`,
+  'com/qualcomm/hardware/rev/RevHubOrientationOnRobot.java': `package com.qualcomm.hardware.rev; public class RevHubOrientationOnRobot { public enum LogoFacingDirection {UP,DOWN,FORWARD,BACKWARD,LEFT,RIGHT} public enum UsbFacingDirection {UP,DOWN,FORWARD,BACKWARD,LEFT,RIGHT} public RevHubOrientationOnRobot(LogoFacingDirection a,UsbFacingDirection b){} public static Object zyxOrientation(double z,double y,double x){return new Object();} public RevHubOrientationOnRobot(Object o){} }`,
   'org/firstinspires/ftc/robotcore/external/navigation/AngleUnit.java': `package org.firstinspires.ftc.robotcore.external.navigation; public enum AngleUnit {RADIANS}`,
   'org/firstinspires/ftc/robotcore/external/navigation/YawPitchRollAngles.java': `package org.firstinspires.ftc.robotcore.external.navigation; public class YawPitchRollAngles { private final double yaw; public YawPitchRollAngles(double value){yaw=value;} public double getYaw(AngleUnit unit){return yaw;} }`,
 };
@@ -37,6 +39,7 @@ public class LocalizerHarness {
  }
  static void near(double actual,double expected){if(Math.abs(actual-expected)>1e-8)throw new AssertionError(actual+" != "+expected);}
  public static void main(String[] args){
+  IMU_ORIENTATION_CONFIRMED=true;
   HardwareMap map=new HardwareMap(); Imu imu=new Imu(); map.devices.put(IMU_NAME,imu);
   for(String name:MOTOR_NAMES)map.devices.put(name,new Motor());
   for(String name:POD_NAMES)if(!map.devices.containsKey(name))map.devices.put(name,new Motor());
@@ -94,7 +97,7 @@ test('generated Pedro localizer preserves arbitrary offset compensation, SDK sig
       const sources: string[]=[];
       const write=async(name:string,content:string)=>{const target=join(base,name);await mkdir(dirname(target),{recursive:true});await writeFile(target,content);sources.push(target);};
       for(const [name,source] of Object.entries(doubles))await write(name,source);
-      for(const name of ['PlannerPedroLocalizer','TrackingWheelMath','PlannedPedroConfig'])await write(`${name}.java`,bundle[`TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/${name}.java`]);
+      for(const name of ['PlannerPedroLocalizer','PlannerHardwareLookup','TrackingWheelMath','PlannedPedroConfig'])await write(`${name}.java`,bundle[`TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/${name}.java`]);
       await write('LocalizerHarness.java',harness);
       execFileSync(java('javac'),['--release','8','-cp',jar,'-d',base,...sources],{stdio:'pipe'});
       const output=execFileSync(java('java'),['-cp',[base,jar].join(delimiter),'org.firstinspires.ftc.teamcode.ftcplan.LocalizerHarness'],{encoding:'utf8'});

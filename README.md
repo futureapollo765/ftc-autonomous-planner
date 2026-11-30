@@ -13,8 +13,8 @@ devices visually. Place and drag device-action diamonds along the path to run
 mechanisms while driving, with matching preview and both Java exporters.
 
 The versioned project file is authoritative. The editor, preview worker and Java
-export use the same resolved route. Example hardware and tuning values are
-explicitly marked as assumptions.
+export use the same resolved route. The starter uses assumed tuning. Open a
+local project or configure the hardware and tuning for your robot in the inspector.
 
 ## Use online
 
@@ -163,18 +163,18 @@ for another compatible Chromium executable, or install Playwright Chromium
 with `npx playwright install chromium`. Worker checks compile and execute the
 generated route against its pinned library and compare the resulting geometry.
 
-For an Android compile, install Android SDK Platform 30 and Build Tools 34.0.0:
+For the Pedro Android compile, install Android SDK Platform 30 and Build Tools 35.0.0.
 
 ```sh
 export ANDROID_HOME=/absolute/path/to/android-sdk
 node fixtures/pedro/check.mjs out/pedro-autonomous
 ```
 
-Pedro core and REV Hub bindings are pinned to **3.0.2**. The Pedro fixture checks
-its generated classes against **FTC SDK 11.0.0** using the existing pinned
-quickstart build infrastructure; generated Pedro classes do not use Road Runner
-APIs. See [the Pedro fixture guide](fixtures/pedro/README.md) for exact pins and
-[the Pedro worker guide](jvm/pedro-worker/README.md) for sampling limitations.
+The Pedro fixture builds generated Java against stock **FTC SDK 12.0.0**,
+**Pedro core/revhub 3.0.2** and **FTC Dashboard 0.6.0**. The acceptance check
+exports a synthetic project from both the CLI and a browser, compiles each export in its own
+clean TeamCode, and exercises startup, heading, and route parity. See the
+[fixture guide](fixtures/pedro/README.md) and [preview worker guide](jvm/pedro-worker/README.md).
 
 The Road Runner backend remains pinned to core/actions **1.0.1** and FTC adapter
 **0.1.25**. Its Android check is `node fixtures/ftc/check.mjs <export-directory>`;

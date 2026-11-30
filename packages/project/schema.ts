@@ -39,6 +39,8 @@ function byWheel<T extends z.ZodTypeAny>(schema: T) {
 
 const pod = point.extend({
   name: z.string(),
+  // The REV motor channel exposes the passive encoder even if its power socket is empty.
+  encoderSource: z.object({ hub: z.string(), channel: finite.nullable() }).strict().optional(),
   rollingDirection: finite,
   direction: sign,
   diameter: finite,
@@ -69,6 +71,7 @@ const pedroValues = {
   maxForwardVelocity: finite.nullable(), maxStrafeVelocity: finite.nullable(),
   forwardDeceleration: finite.nullable(), strafeDeceleration: finite.nullable(),
   headingP: finite.nullable(), forwardP: finite.nullable(), strafeP: finite.nullable(),
+  forwardSecondaryP: finite.nullable().optional(), strafeSecondaryP: finite.nullable().optional(),
   brakeFeedforward: finite.nullable(), coastP: finite.nullable(), coastFeedforward: finite.nullable(),
   forwardLinearBrake: finite.nullable(), strafeLinearBrake: finite.nullable(),
   forwardQuadraticBrake: finite.nullable(), strafeQuadraticBrake: finite.nullable(),
@@ -79,10 +82,35 @@ const pedroValues = {
 export const PEDRO_CALIBRATION_KEYS = Object.keys(pedroValues) as (keyof typeof pedroValues)[]
 const pedroCalibration = z.object({
   provenance: z.enum(['unknown', 'assumed', 'measured']), basis: z.string().nullable(), ...pedroValues,
+}).strict().transform(tuning => {
+  const legacy = tuning.forwardSecondaryP === undefined || tuning.strafeSecondaryP === undefined
+  const reviewed = !legacy || tuning.provenance === 'assumed'
+  // Old assumed projects used one gain at all distances. A measured primary says
+  // nothing about the missing secondary measurement.
+  return {
+    ...tuning,
+    provenance: reviewed ? tuning.provenance : 'unknown' as const,
+    basis: reviewed ? tuning.basis : null,
+    forwardSecondaryP: tuning.forwardSecondaryP === undefined ? (tuning.provenance === 'assumed' ? tuning.forwardP : null) : tuning.forwardSecondaryP,
+    strafeSecondaryP: tuning.strafeSecondaryP === undefined ? (tuning.provenance === 'assumed' ? tuning.strafeP : null) : tuning.strafeSecondaryP,
+  }
+})
+
+const pedroRuntime = z.object({
+  maxDrivePower: finite, headingKpLimit: finite, headingDeadbandDegrees: finite,
+  maxHeadingFeedback: finite, driveStartupPowerPerSecond: finite,
+  useSavedCalibration: z.boolean(), requireSavedCalibration: z.boolean(), savedProfileId: z.string(),
 }).strict()
+
+export const DEFAULT_PEDRO_RUNTIME: z.infer<typeof pedroRuntime> = {
+  maxDrivePower: 0.2, headingKpLimit: 1.5, headingDeadbandDegrees: 0.25,
+  maxHeadingFeedback: 0.15, driveStartupPowerPerSecond: 1,
+  useSavedCalibration: true, requireSavedCalibration: false, savedProfileId: 'ftcplan',
+}
 
 const deviceBase = {
   id: z.string(), label: z.string(), hardwareName: z.string(), enabled: z.boolean(),
+  hub: z.string().optional(), port: finite.optional(),
   mount: pose, direction: sign,
 }
 const device = z.discriminatedUnion('kind', [
@@ -128,6 +156,9 @@ export const projectSchema = z.object({
     }).strict(),
     imu: z.object({
       name: z.string(),
+      mountingMode: z.enum(['cardinal', 'arbitrary']).optional(),
+      rotationDegrees: z.object({ z: finite, y: finite, x: finite }).strict().optional(),
+      orientationConfirmed: z.boolean().optional(),
       logoFacing: z.enum(HUB_FACINGS),
       usbFacing: z.enum(HUB_FACINGS),
     }).strict(),
@@ -142,6 +173,7 @@ export const projectSchema = z.object({
     ...calibrationValues,
   }).strict(),
   pedroCalibration: pedroCalibration.optional(),
+  pedroRuntime: pedroRuntime.partial().optional(),
   limits: z.object({
     maxWheelVel: finite,
     minProfileAccel: finite,

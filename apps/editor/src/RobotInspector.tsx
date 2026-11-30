@@ -12,7 +12,7 @@ import './robot-inspector.css'
 import { PedroSettings } from './PedroSettings.tsx'
 import { DeviceInspector } from './DeviceInspector.tsx'
 import { HardwareMap } from './HardwareMap.tsx'
-import { NumberInput, SelectInput, TextInput } from './fields.tsx'
+import { NumberInput, SelectInput, TextInput, Toggle } from './fields.tsx'
 import {
   CountBadge, describeIssue, IssueCallout, IssueContext, WHEEL_NAMES,
   type IssueTarget, type RobotSection,
@@ -445,6 +445,9 @@ export function RobotInspector({ project, onChange, section, onSectionChange, fo
           : project.robot.devices?.length ? 'Drag a D marker to place a mechanism. With the diagram focused, arrow keys move it ¼ inch; Shift moves 1 inch.'
           : 'Click a wheel or odometry wheel to edit it. Added mechanisms appear as D markers.'}
       </p>
+      {section === 'localization' && <p className="robot-note">IMU mount · {imu.mountingMode === 'arbitrary'
+        ? `Intrinsic ZYX (${imu.rotationDegrees?.z ?? '—'}°, ${imu.rotationDegrees?.y ?? '—'}°, ${imu.rotationDegrees?.x ?? '—'}°)`
+        : `Logo ${imu.logoFacing.toLowerCase()}, USB ${imu.usbFacing.toLowerCase()}`} · {imu.orientationConfirmed ? 'physically confirmed' : 'unconfirmed'}</p>}
       {section === 'drivetrain' && <>
         <div className="robot-motion" role="group" aria-label="Ideal motion">
           {motions.map(([id, label]) =>
@@ -575,13 +578,31 @@ export function RobotInspector({ project, onChange, section, onSectionChange, fo
       <details open className="card" data-path="robot.imu">
         <summary>IMU mounting <CountBadge issues={issuesUnder('robot.imu').filter(issue => issue.path !== 'robot.imu.name')} /></summary>
         <div className="robot-fields">
-          {([['logoFacing', 'Logo faces'], ['usbFacing', 'USB ports face']] as const).map(([key, label]) =>
+          <SelectInput label="IMU mounting mode" value={imu.mountingMode ?? 'cardinal'} onChange={value => onChange(draft => {
+            const mount = draft.robot.imu
+            mount.mountingMode = value === 'arbitrary' ? 'arbitrary' : 'cardinal'
+            if (mount.mountingMode === 'arbitrary') mount.rotationDegrees ??= { z: 0, y: 0, x: 0 }
+            mount.orientationConfirmed = false
+          })}>
+            <option value="cardinal">Cardinal directions</option><option value="arbitrary">Intrinsic ZYX angles</option>
+          </SelectInput>
+          {imu.mountingMode === 'arbitrary' ? (['z','y','x'] as const).map(axis =>
+            <NumberInput key={axis} precise label={`IMU rotation ${axis.toUpperCase()} (°)`} value={imu.rotationDegrees?.[axis] ?? null}
+              path="robot.imu.rotationDegrees" onChange={value => onChange(draft => {
+                const mount = draft.robot.imu
+                const rotation = mount.rotationDegrees ??= { z: 0, y: 0, x: 0 }
+                rotation[axis] = value
+                mount.orientationConfirmed = false
+              })}/>)
+          : ([['logoFacing', 'Logo faces'], ['usbFacing', 'USB ports face']] as const).map(([key, label]) =>
             <SelectInput key={key} label={label} value={imu[key]} path={`robot.imu.${key}`} onChange={value =>
-              onChange(draft => { draft.robot.imu[key] = value as typeof imu[typeof key] })}>
+              onChange(draft => { draft.robot.imu[key] = value as typeof imu[typeof key]; draft.robot.imu.orientationConfirmed = false })}>
               {HUB_FACINGS.map(facing => <option key={facing}>{facing}</option>)}
             </SelectInput>)}
         </div>
-        <p className="muted robot-note">Directions describe how the hub containing the IMU is mounted. The IMU name is set under Hardware.</p>
+        <p className="muted robot-note">Before confirming this mount on the intended robot, check pitch and roll on a level surface and verify that counterclockwise rotation increases yaw.</p>
+        <Toggle label="IMU mounting physically confirmed on this robot" checked={!!imu.orientationConfirmed}
+          onChange={value => onChange(draft => { draft.robot.imu.orientationConfirmed = value })}/>
       </details>
 
       <details open className="card odometry-editor" data-path="robot.localization">
@@ -609,8 +630,16 @@ export function RobotInspector({ project, onChange, section, onSectionChange, fo
         {pod && <>
           <div className="robot-fields" key={`pod-${podIndex}`}>
             <TextInput label="Odometry hardware-map name" value={pod.name} path={`${podPath}.name`} mono wide
-              hint="Usually the motor port name the encoder is plugged into."
+              hint="Use the configured motor-channel name. A passive encoder can occupy an Unspecified Motor channel with an empty power socket."
               onChange={name => updatePod(wheel => { wheel.name = name })} />
+            <TextInput label="Encoder source hub" value={pod.encoderSource?.hub ?? ''} path={`${podPath}.encoderSource.hub`}
+              placeholder="e.g. Expansion Hub 2" onChange={hub => updatePod(wheel => {
+                const channel = wheel.encoderSource?.channel ?? null
+                wheel.encoderSource = hub || channel !== null ? { hub, channel } : undefined
+              })}/>
+            <NumberInput label="Passive encoder channel" value={pod.encoderSource?.channel ?? null} path={`${podPath}.encoderSource.channel`}
+              onChange={channel => updatePod(wheel => { wheel.encoderSource = { hub: wheel.encoderSource?.hub ?? '', channel } })}
+              onClear={() => updatePod(wheel => { wheel.encoderSource = wheel.encoderSource?.hub ? { hub: wheel.encoderSource.hub, channel: null } : undefined })}/>
             {distanceField('Odometry offset x', pod.x - geometry.poseOrigin.x,
               value => updatePod(wheel => { wheel.x = geometry.poseOrigin.x + value }), `${podPath}.signedOffset`)}
             {distanceField('Odometry offset y', pod.y - geometry.poseOrigin.y,
@@ -621,7 +650,7 @@ export function RobotInspector({ project, onChange, section, onSectionChange, fo
             {distanceField('Odometry diameter', pod.diameter,
               value => updatePod(wheel => { wheel.diameter = value }), `${podPath}.diameter`)}
             <NumberInput label="Odometry counts per wheel rev" value={pod.countsPerRevolution} path={`${podPath}.countsPerRevolution`}
-              hint="Decoded counts, including gearing"
+              hint="Use the pod’s decoded counts including gearing. The SDK motor type’s default count does not set the pod scale."
               onChange={value => updatePod(wheel => { wheel.countsPerRevolution = value })}
               onClear={() => updatePod(wheel => { wheel.countsPerRevolution = null })} />
             <SelectInput label="Odometry encoder direction" value={pod.direction} hint="Relative to SDK Forward counts" onChange={value =>

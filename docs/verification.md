@@ -92,3 +92,18 @@ library geometry; Road Runner quintic geometry is sampled with an approximate
 arc-distance lookup. Use the local app for real-library preview and Road Runner
 motion profiles. Project data remains in browser storage or downloaded files;
 browser drafts are not cloud backups. See [hosting requirements](hosting.md).
+
+## Portable Pedro exports on FTC SDK 12
+
+The acceptance harness exports a synthetic project through the CLI and the
+browser’s GitHub Pages build. It compares the complete ZIP contents and compiles
+each export in a fresh FTC SDK 12.0.0 checkout with Pedro 3.0.2, Dashboard 0.6.0
+and an empty TeamCode source directory. Run the same workflow locally using
+the [SDK fixture instructions](../fixtures/pedro/README.md).
+
+The Java regressions exercise saved calibration selection, heading noise,
+mixed-wheel power caps, stationary starts, localizer snapshots and STOP during
+path, turn, wait and mechanism operations. The Pages browser tests cover signed
+calibration values through file import, editing, save, reopen and Java export.
+Check physical startup, heading response and tracking on the configured robot.
+[Runtime configuration and sensor checks](pedro.md#runtime-configuration)

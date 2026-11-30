@@ -135,6 +135,11 @@ function generateConfiguration(
   add("String", "IMU_NAME", JSON.stringify(project.robot.imu.name));
   add("String", "LOGO_FACING", JSON.stringify(project.robot.imu.logoFacing));
   add("String", "USB_FACING", JSON.stringify(project.robot.imu.usbFacing));
+  const imu = project.robot.imu;
+  add("boolean", "USE_ARBITRARY_IMU_MOUNT", String(imu.mountingMode === "arbitrary"));
+  for (const axis of ["z", "y", "x"] as const) {
+    add("double", `IMU_ROTATION_${axis.toUpperCase()}_DEGREES`, number(imu.rotationDegrees?.[axis] ?? 0));
+  }
   const tracking = project.robot.localization.type !== "drive-encoders";
   const pods = tracking ? trackingWheelModel(project.robot.localization.pods, project.robot.geometry.poseOrigin) : [];
   add("boolean", "USE_TRACKING_WHEELS", String(tracking));

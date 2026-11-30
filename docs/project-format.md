@@ -58,4 +58,23 @@ Recording a calibration as assumed or measured associates it with the current ro
 
 Optional `pedroCalibration` holds independent Foresight tuning, provenance and calibration basis. It uses inches, radians, seconds and normalized motor power; it never reinterprets Road Runner gains. Pedro drive-encoder mode also uses the existing forward/lateral inches-per-tick scales. Tracking-wheel mode uses each wheel's scale and needs no Road Runner calibration. Pedro preview uses geometry and nominal limits, while export requires complete, reviewed Pedro tuning. Its angular limits describe playback estimates, not enforced robot constraints. Full parameter units and assumptions appear in [the Pedro guide](pedro.md).
 
-SHA-256 project revisions cover the complete canonical project. Configuration revisions cover the robot (including optional devices), calibration, optional Pedro calibration, limits, and export target. Device settings and mounts do not change the drivetrain calibration basis. Route command values and ordering change the project revision without changing the configuration revision. Canonical JSON sorts object keys and preserves array order.
+The optional `robot.imu.mountingMode` selects cardinal mounting or an arbitrary
+SDK intrinsic ZYX rotation in degrees under `rotationDegrees.{z,y,x}`.
+`orientationConfirmed` records the physical check for the selected mount.
+Pods may record a separate `encoderSource` with hub identity and encoder channel.
+Enabled mechanisms bind by hardware-map name and can record their wiring hub
+and port. A passive encoder can occupy a channel whose motor power socket is empty.
+
+`pedroCalibration.forwardP` and `strafeP` are the primary gains.
+`forwardSecondaryP` and `strafeSecondaryP` cover absolute errors below 2.5 inches.
+Brake fits retain signed double values through editing, JSON and Java export.
+When loading older measured projects, enter and review the missing secondary gains.
+The optional `pedroRuntime` object stores the independent live wheel cap, heading
+gain limit, deadband in degrees, maximum heading feedback, startup power per
+second, the saved-profile flags and an optional `savedProfileId`. The default
+ID is `ftcplan`. An explicit ID is 1–48 characters, starts with a lowercase
+ASCII letter and may also contain digits and hyphens. It selects the calibration
+file directory and fingerprint namespace on the Robot Controller.
+[Runtime configuration](pedro.md#runtime-configuration)
+
+SHA-256 project revisions cover the complete canonical project. Configuration revisions cover the robot (including optional devices), calibration, optional Pedro calibration, effective Pedro runtime settings for that target, limits, and export target. Device settings and mounts do not change the drivetrain calibration basis. Route command values and ordering change the project revision without changing the configuration revision. Canonical JSON sorts object keys and preserves array order.

@@ -121,9 +121,19 @@ export function physicalDriveDimensions(geometry: RobotGeometry) {
   }
 }
 
+function rollingVector(angle: number): {cos: number; sin: number} {
+  const quarterTurns = angle / (Math.PI / 2)
+  if (Number.isSafeInteger(quarterTurns) && angle === quarterTurns * (Math.PI / 2)) {
+    const quadrant = (quarterTurns % 4 + 4) % 4
+    return { cos: [1, 0, -1, 0][quadrant], sin: [0, 1, 0, -1][quadrant] }
+  }
+  return { cos: Math.cos(angle), sin: Math.sin(angle) }
+}
+
 export function trackingWheelOffset(pod: Pick<TrackingPod, 'x' | 'y' | 'rollingDirection'>, origin: Point): number {
   const { x, y } = chassisToBody(pod, origin)
-  return x * Math.sin(pod.rollingDirection) - y * Math.cos(pod.rollingDirection)
+  const { cos, sin } = rollingVector(pod.rollingDirection)
+  return x * sin - y * cos
 }
 
 // Determinant of the mean direction normal matrix. Orthogonal pairs give 0.25.
@@ -135,8 +145,7 @@ export function trackingWheelCondition(pods: Pick<TrackingPod, 'rollingDirection
   let xy = 0
   let yy = 0
   for (const pod of pods) {
-    const cosine = Math.cos(pod.rollingDirection)
-    const sine = Math.sin(pod.rollingDirection)
+    const { cos: cosine, sin: sine } = rollingVector(pod.rollingDirection)
     xx += cosine * cosine / pods.length
     xy += cosine * sine / pods.length
     yy += sine * sine / pods.length
@@ -177,7 +186,7 @@ export function trackingWheelModel(pods: TrackingPod[], origin: Point): Tracking
     }
     return {
       name: pod.name, direction: pod.direction, ...position,
-      cos: Math.cos(pod.rollingDirection), sin: Math.sin(pod.rollingDirection), signedOffset, inPerTick,
+      ...rollingVector(pod.rollingDirection), signedOffset, inPerTick,
     }
   })
 }
