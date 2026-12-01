@@ -526,13 +526,13 @@ function App() {
       </div>
       {isPedro && <div id="pedro-export-details" className="route-export-details" aria-live="polite">
         {programName?.error && <p className="route-export-problem">{programName.error}</p>}
-        {setupIssues.length > 0 ? <>
+        {setupIssues.length > 0 && <>
           <ul className="route-export-problem">{setupIssues.map(message => <li key={message}>{message}</li>)}</ul>
           <button className="text-button" onClick={() => {
             setTab('robot'); setRobotSection('hardware');
             setReveal({path: 'pedroSetup', nonce: Date.now()});
           }}>Review robot setup</button>
-        </> : !setup.profile && <p>Requires the single-file Pedro runner in TeamCode.</p>}
+        </>}
       </div>}
       {browserOnly && (storageInfoOpen || draftPaused) && <div className={`browser-storage${draftPaused ? ' paused' : ''}`} role="status">
         <div><strong>{draftStatus}</strong><p>Use <b>Save project</b> for a backup or to move between devices. Files are opened and exported on your device; project data is not uploaded. Clearing browser data removes the draft.</p></div>
