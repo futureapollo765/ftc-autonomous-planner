@@ -6,6 +6,7 @@ import com.pedropathing.algorithm.ForesightConfig;
 import com.pedropathing.drivetrain.DrivePowers;
 import com.pedropathing.drivetrain.Drivetrain;
 import com.pedropathing.math.Pose;
+import com.pedropathing.math.Vector2D;
 import com.qualcomm.robotcore.eventloop.opmode.OpModeManagerImpl.ForceStopException;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.DcMotorEx;
@@ -96,6 +97,32 @@ public class SavedProfileRuntimeTest {
         PlannedPedroConfig.USE_SAVED_CALIBRATION = false;
         assertThrows(RuntimeException.class, () -> new PlannerPedroRobot(hardware, Pose.zero()));
         assertFalse(profile.exists());
+    }
+
+    @Test public void followerInvertsTheBrakeFitSelectedAtInit() throws Exception {
+        Vector2D strafe = Vector2D.jHat();
+        try (PlannerPedroRobot robot = new PlannerPedroRobot(hardware, Pose.zero())) {
+            assertEquals(PlannerForesight.class, robot.follower.algorithm().getClass());
+            Foresight follower = (Foresight) robot.follower.algorithm();
+            // The emitted synthetic project has a convex strafe fit with a negative linear term.
+            double distanceAtFive = (PlannedPedroConfig.STRAFE_LINEAR_BRAKE * 5
+                    + PlannedPedroConfig.STRAFE_QUADRATIC_BRAKE * 25) * follower.config.brakeAggression.get();
+            assertEquals(5, follower.getVelocityToBrakeInTime(distanceAtFive, strafe, 0), 1e-12);
+        }
+        Map<String, Double> values = ForesightCalibrationTest.measured();
+        values.put(ForesightCalibration.STRAFE_LINEAR_BRAKE, .5);
+        values.put(ForesightCalibration.STRAFE_QUADRATIC_BRAKE, -.025);
+        values.put(ForesightCalibration.MAX_STRAFE_VELOCITY, 7.0);
+        ForesightCalibration.fromResults(PlannerPedroRobot.hardwareFingerprint(), values).save(profile);
+        try (PlannerPedroRobot robot = new PlannerPedroRobot(hardware, Pose.zero())) {
+            assertEquals(PlannerForesight.class, robot.follower.algorithm().getClass());
+            Foresight follower = (Foresight) robot.follower.algorithm();
+            // d(1) = .475; the other root is 19 in/s, above the saved attainable speed.
+            double distanceAtOne = .475 * follower.config.brakeAggression.get();
+            assertEquals(1, follower.getVelocityToBrakeInTime(distanceAtOne, strafe, 0), 1e-12);
+            assertEquals(-1, follower.getVelocityToBrakeInTime(-distanceAtOne, strafe, 0), 1e-12);
+            assertEquals(7, follower.getVelocityToBrakeInTime(100, strafe, 0), 1e-12);
+        }
     }
 
     @Test public void optionalButMismatchedOrCorruptFileBlocksUntilLoadingIsExplicitlyDisabled() throws Exception {

@@ -54,9 +54,17 @@ The generated `PlannerForesight` follows the route's velocity and acceleration
 constraints. At the start of coasting it seeds the target from measured speed.
 On subsequent powered coast updates it advances from the previous constrained
 target, counting at most 50 ms per update. This allows the target to rise while
-the chassis is stationary. Braking uses Pedro’s native profile, and STOP zeros
-the outputs. Users can enable the additional command-time power ramp for bench
-tests under **Robot inspector → Tuning → Autonomous behavior**.
+the chassis is stationary. STOP zeros the outputs. Users can enable the additional
+command-time power ramp for bench tests under **Robot inspector → Tuning →
+Autonomous behavior**.
+
+For braking, the follower uses the active profile’s signed coefficients in the
+robot’s direction of travel. A positive quadratic coefficient uses Pedro 3.0.2’s
+native inversion, including fits with a negative linear coefficient. A concave
+fit uses the lower root on its increasing branch, capped at the vertex and the
+calibrated directional speed. A linear fit uses distance divided by its slope
+within that speed limit. The sign of the remaining distance sets the sign of
+the braking target.
 
 The OpMode owns the drive and configured mechanisms after START. Driver Station
 and Dashboard report requested versus applied commands. Each power-mode motor
