@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pedroProgramName } from './naming.ts';
-import { pedroTemplateNames } from './core.ts';
+import { exportPedroProgram, pedroTemplateNames } from './core.ts';
+import { createProgramFixtures } from '../../fixtures/pedro/project.ts';
 
 test('a Pedro program keeps its menu title, and valid Java class names retain their exact spelling', () => {
   for (const title of ['BlueHive', 'aRoute', '_2026', '$One', 'RÉcolte', '東京', 'Auto', 'Autonomous', 'Pose']) {
@@ -39,6 +40,21 @@ test('names that cannot identify a Java download give an actionable error', () =
   for (const title of ['', '  ', '?!', 'left\nright', 'blue\u200bHive', 'a'.repeat(255)]) {
     assert.ok(pedroProgramName(title).error, JSON.stringify(title));
   }
+});
+
+test('export allows long names up to the actual compiled filename limit', () => {
+  const [project] = createProgramFixtures();
+  const plain = '東'.repeat(83); // 249 UTF-8 bytes
+  assert.equal(exportPedroProgram(project, plain).filename, plain + '.java');
+  assert.match(pedroProgramName(plain + 'X').error!, /249 UTF-8 bytes.*\.class/);
+
+  project.routine.steps.push(...Array.from({length:128}, () => ({type:'wait' as const, seconds:0.1})));
+  const suffix = '$PlannerRouteData0.class';
+  const max = 255 - suffix.length;
+  const large = 'X'.repeat(max);
+  assert.equal(exportPedroProgram(project, large).filename, large + '.java');
+  assert.throws(() => exportPedroProgram(project, large + 'X'), error =>
+    error instanceof Error && error.message.includes(max + ' UTF-8 bytes') && error.message.includes(suffix));
 });
 
 test('SDK system menu names are reserved, and other nonblank menu labels keep their spelling', () => {

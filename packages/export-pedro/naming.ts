@@ -39,17 +39,26 @@ function classForTitle(title: string): string {
   return name;
 }
 
+export function compiledFilenameError(className: string, nestedClass?: string): string | undefined {
+  const suffix = nestedClass ? '$' + nestedClass + '.class' : '.class';
+  const maxBytes = 255 - suffix.length;
+  if (new TextEncoder().encode(className).length > maxBytes) {
+    return `Shorten the program title so its Java class name fits within ${maxBytes} UTF-8 bytes. The compiler needs room for ${suffix}.`;
+  }
+}
+
 /** The entered title is the menu label and the identity of a previously exported program. */
 export function pedroProgramName(title: string, knownTitles: readonly string[] = []): PedroProgramName {
   const className = classForTitle(title);
   const filename = className && className + '.java';
   const result = { title, className, filename };
+  const lengthError = compiledFilenameError(className);
   let error: string | undefined;
   if (!title.trim()) error = 'Enter a program title before exporting the route.';
   else if (title.startsWith('$') && title.endsWith('$')) error = 'The FTC SDK reserves menu names that start and end with $. Remove a dollar sign or choose a different title.';
   else if (/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(title)) error = 'Use a single-line program title without control or invisible formatting characters.';
   else if (!className) error = 'Include a letter, digit, underscore or currency symbol in the program title.';
-  else if (new TextEncoder().encode(filename).length > 255) error = 'Shorten the title so its Java filename fits within 255 bytes.';
+  else if (lengthError) error = lengthError;
   else if (sharedMenu.includes(title)) error = '“' + title + '” is already an FTC menu entry in the shared setup. Choose a different program title.';
   else {
     const key = filenameKey(className);

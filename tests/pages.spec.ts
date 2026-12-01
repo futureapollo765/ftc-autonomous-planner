@@ -297,3 +297,20 @@ test('an imported setup reports the missing marker binding and preserves full se
   await expect(comparison).toHaveValue('imported');
   await expect(program).toBeEnabled();
 });
+
+test('an oversized compiled filename explains the limit before any download', async ({page}) => {
+  const [project] = createProgramFixtures();
+  project.name = 'P'.repeat(249);
+  project.routine.steps.push(...Array.from({length:128}, () => ({type:'wait' as const, seconds:0.1})));
+  const downloads: string[] = [];
+  page.on('download', file => downloads.push(file.suggestedFilename()));
+  await page.goto('./');
+  await page.getByLabel('Load project file').setInputFiles({
+    name:'long-title.ftcplan.json', mimeType:'application/json', buffer:Buffer.from(serializeProject(project)),
+  });
+  await page.getByRole('button', {name:'Export Pedro route (.java)', exact:true}).click();
+  await expect(page.getByRole('alert')).toContainText('$PlannerRouteData0.class');
+  expect(downloads).toEqual([]);
+  await page.getByLabel('Program title', {exact:true}).fill('FitsAfterRenaming');
+  expect((await download(page, 'Export Pedro route (.java)')).toString()).toContain('class FitsAfterRenaming extends PlannedPedroAuto');
+});

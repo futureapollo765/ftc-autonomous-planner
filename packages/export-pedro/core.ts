@@ -3,7 +3,7 @@ import { trackingWheelModel } from '../geometry/index.ts';
 import { resolvedGeometryWarnings, resolvePedroProject, type ResolvedPedroMotion, type PedroMove } from '../planning/pedro.ts';
 import { deviceIntegrationGuide, deviceJavaFiles, hasEnabledDevices } from '../export-devices/index.ts';
 import { markerRuntime } from './marker-runtime.ts';
-import { pedroProgramName } from './naming.ts';
+import { compiledFilenameError, pedroProgramName } from './naming.ts';
 import { createPedroSetupProfile, pedroRouteCompatibility, type PedroSetupProfile } from './profile.ts';
 
 const javaDirectory = 'TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/';
@@ -43,6 +43,8 @@ class LargeRouteArrays {
       if (!holder || holder.characters + body.length > 100_000) {
         let name = 'PlannerRouteData' + this.nextHolder++;
         if (name === this.programName) name = 'PlannerRouteData' + this.nextHolder++;
+        const lengthError = compiledFilenameError(this.programName, name);
+        if (lengthError) throw new Error(lengthError);
         holder = {name, methods: [], characters: 0};
         this.holders.push(holder);
       }
