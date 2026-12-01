@@ -44,7 +44,7 @@ test('default Pedro project edits smooth curves, plays, restores and exports rea
   await page.getByLabel('Start X (in)').fill('-36');
   await page.getByLabel('Load project file').setInputFiles({ name: 'restored.ftcplan.json', mimeType: 'application/json', buffer: savedBytes });
   await expect(page.getByLabel('Start X (in)')).toHaveValue('-48');
-  const archive = unzipSync(await download(page, /Export Java/));
+  const archive = unzipSync(await download(page, /Export full robot setup/));
   expect(Object.keys(archive)).toEqual(expect.arrayContaining([prefix + 'PlannerHeadingControl.java', prefix + 'PlannerDriveRamp.java', prefix + 'PlannerSensorCheck.java']));
   expect(strFromU8(archive[prefix + 'PlannedPedroRoute.java'])).toContain('new CompoundPath');
   expect(strFromU8(archive[prefix + 'PlannedPedroRoute.java'])).toContain('.linear(0.0, 1.5707963267948966)');
@@ -80,7 +80,7 @@ test('Pedro uses manually configured arbitrary odometry offsets and independent 
   await page.getByLabel('Odometry counts per wheel rev').fill('4096');
   await page.getByLabel('Odometry diameter (in)').fill('1.5');
   await page.getByRole('combobox', { name: 'Localization', exact: true }).selectOption('tracking-wheels');
-  const exportButton = page.getByRole('button', { name: /Export Java/ });
+  const exportButton = page.getByRole('button', { name: /Export full robot setup/ });
   await expect(exportButton).toBeDisabled();
   await expect(page.getByText('Calibration stale', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: /Tuning/ }).click();
@@ -89,7 +89,7 @@ test('Pedro uses manually configured arbitrary odometry offsets and independent 
   await page.getByLabel('Raw heading P (power/rad)', { exact: true }).fill('2');
   await expect(exportButton).toBeDisabled();
   await page.getByRole('button', { name: 'Record Pedro as assumed' }).click();
-  const archive = unzipSync(await download(page, /Export Java/));
+  const archive = unzipSync(await download(page, /Export full robot setup/));
   const config = strFromU8(archive[prefix + 'PlannedPedroConfig.java']);
   expect(config).toContain('USE_TRACKING_WHEELS = true');
   expect(config).toContain('HEADING_P = 2.0');

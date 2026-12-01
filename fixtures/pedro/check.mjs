@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const pin = JSON.parse(readFileSync(new URL('./pin.json', import.meta.url), 'utf8'));
@@ -25,7 +25,7 @@ function run(command, args, cwd, env = process.env, quiet = false) {
   return result.stdout?.trim();
 }
 
-export function checkBundle(bundleArg, runtimeTests = false) {
+export function checkBundle(bundleArg, runtimeTests = false, additionalTestFile) {
   const bundle = resolve(bundleArg);
   const sources = filesUnder(join(bundle, javaRoot)).filter(name => name.endsWith('.java'));
   if (!sources.some(name => name.endsWith('/PlannedPedroAuto.java'))) throw new Error('Missing generated autonomous OpMode');
@@ -68,8 +68,9 @@ dependencies {
       copyFileSync(join(bundle, javaRoot, source), target);
     }
     if (runtimeTests) {
-      cpSync(fileURLToPath(new URL('./tests', import.meta.url)),
-        join(checkout, 'TeamCode/src/test/java/org/firstinspires/ftc/teamcode/ftcplan'), { recursive: true });
+      const tests = join(checkout, 'TeamCode/src/test/java/org/firstinspires/ftc/teamcode/ftcplan');
+      cpSync(fileURLToPath(new URL('./tests', import.meta.url)), tests, { recursive: true });
+      if (additionalTestFile) copyFileSync(additionalTestFile, join(tests, basename(additionalTestFile)));
     }
     const env = { ...process.env, ANDROID_HOME: androidSdk, ANDROID_USER_HOME: join(checkout, '.android-user') };
     delete env.ANDROID_SDK_ROOT;

@@ -20,7 +20,25 @@ the generated API. The robot uses `Follower` with `Foresight` and the REV Hub
 `Mecanum` drivetrain. These names and contracts come from the pinned
 [Pedro source](https://github.com/Pedro-Pathing/PedroPathing/tree/cf4be31449a8963af3a7ce7951de09fd163bbb3d/core/src/main/java/com/pedropathing).
 
-The export includes the route and project-specific configuration, both robot OpModes,
+Enter a **Program title** and click **Export Pedro route (.java)** to download one
+registered OpMode. Put the file in
+`TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/`, beside
+`PlannedPedroAuto.java`. Build and upload TeamCode, then select the entered
+title under **Autonomous** on the Driver Station. Each file supplies its own
+start pose, paths, speed limits, turns, waits and mechanism actions.
+
+On first setup or when replacing an older runner, choose **Export full robot
+setup** and follow its `INTEGRATION.md`. A compatible install provides
+`PedroRoutine.java`, the routine-taking `PlannedPedroAuto` constructor,
+`PlannedPedroRoute.withSpeed` and `PlannedPedroRoute.Marker`. In **Robot
+inspector → Hardware → Single-file route compatibility**, select the last
+exported setup or import the ZIP or manifest from the setup installed on the
+robot. The planner checks each scheduled command and marker against those
+bindings. With **Current project configuration**, it assumes that the project
+matches TeamCode. The browser remembers filenames for programs it knows.
+Programs authored elsewhere can also register menu titles on your robot.
+
+The full setup includes the default route and project-specific configuration, both robot OpModes,
 drive, localizer, mechanism and calibration helpers, plus the project, resolved motion,
 manifest and integration guide. Install the generated sources and the pinned Pedro
 and Dashboard dependencies in TeamCode. The Android fixture builds browser and CLI

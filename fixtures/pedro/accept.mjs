@@ -11,7 +11,7 @@ import { preview } from 'vite';
 import { checkBundle, filesUnder } from './check.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
-const { createSdkFixture } = await tsImport('./project.ts', import.meta.url);
+const { createSdkFixture, createProgramFixtures } = await tsImport('./project.ts', import.meta.url);
 const { serializeProject } = await tsImport('../../packages/project/index.ts', import.meta.url);
 const project = createSdkFixture();
 
@@ -31,7 +31,7 @@ async function browserExport(fixture) {
       page.on('pageerror', error => errors.push(error.message));
       await page.goto(server.resolvedUrls.local[0]);
       const input = page.getByLabel('Load project file');
-      const name = page.getByLabel('Project name', { exact: true });
+      const name = page.getByLabel('Program title', { exact: true });
       await input.setInputFiles(fixture);
       await expect(name).toHaveValue(project.name);
       await name.fill(`${project.name} (field test)`);
@@ -47,9 +47,20 @@ async function browserExport(fixture) {
       await input.setInputFiles({ name: 'reopened.ftcplan.json', mimeType: 'application/json', buffer: saved });
       await expect(name).toHaveValue(savedProject.name);
       await name.fill(project.name);
-      const exported = unzipSync(await download('Export Java ↗'));
+      const setup = unzipSync(await download('Export full robot setup'));
+      const programs = new Map();
+      const expectedNames = ['BlueHive.java', 'Auto4PointCycle.java'];
+      for (const [index, sample] of createProgramFixtures().entries()) {
+        await input.setInputFiles({name: 'sample.ftcplan.json', mimeType: 'application/json', buffer: Buffer.from(serializeProject(sample))});
+        await expect(name).toHaveValue(sample.name);
+        const pending = page.waitForEvent('download');
+        await page.getByRole('button', {name: 'Export Pedro route (.java)', exact: true}).click();
+        const program = await pending;
+        assert.equal(program.suggestedFilename(), expectedNames[index]);
+        programs.set(program.suggestedFilename(), readFileSync(await program.path()));
+      }
       assert.deepEqual(errors, []);
-      return exported;
+      return {setup, programs};
     } finally {
       await browser.close();
     }
@@ -64,8 +75,8 @@ try {
   writeFileSync(fixture, serializeProject(project));
   const cli = join(scratch, 'cli'), browser = join(scratch, 'browser');
   execFileSync('npm', ['run', 'build:pages'], { cwd: root, stdio: 'inherit' });
-  execFileSync('npm', ['run', 'planner', '--', 'export', fixture, cli], { cwd: root, stdio: 'inherit' });
-  const archive = await browserExport(fixture);
+  execFileSync('npm', ['run', 'planner', '--', 'export-setup', fixture, cli], { cwd: root, stdio: 'inherit' });
+  const {setup: archive, programs} = await browserExport(fixture);
   const files = filesUnder(cli);
   assert.deepEqual(Object.keys(archive).sort(), files);
   for (const name of files) {
@@ -73,10 +84,13 @@ try {
     mkdirSync(dirname(join(browser, name)), { recursive: true });
     writeFileSync(join(browser, name), archive[name]);
   }
-  for (const bundle of [cli, browser]) {
-    console.log(`Checking ${bundle === cli ? 'CLI' : 'browser'} export (${files.length} files, browser and CLI contents match).`);
-    checkBundle(bundle, true);
+  console.log(`Checking CLI setup (${files.length} files identical to the browser ZIP).`);
+  checkBundle(cli, true);
+  for (const [name, source] of programs) {
+    writeFileSync(join(browser, 'TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan', name), source);
   }
+  console.log('Checking the downloaded browser setup and two separately downloaded Java programs together.');
+  checkBundle(browser, true, fileURLToPath(new URL('./program-tests/DownloadedProgramsTest.java', import.meta.url)));
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

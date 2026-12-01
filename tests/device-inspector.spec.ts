@@ -33,7 +33,7 @@ test('configures a flywheel and places its chassis marker with pointer and keybo
   await page.getByLabel('Velocity P', { exact: true }).fill('10')
   await page.getByLabel('Velocity F', { exact: true }).fill('12')
   await page.getByLabel('Enable device', { exact: true }).check()
-  await expect(page.getByRole('button', { name: /Export Java/ })).toBeEnabled()
+  await expect(page.getByRole('button', { name: /Export full robot setup/ })).toBeEnabled()
   await page.getByLabel('Device offset x (in)').fill('3')
   await page.getByLabel('Device offset y (in)').fill('2')
   await page.getByLabel('Device orientation (deg)').fill('45')

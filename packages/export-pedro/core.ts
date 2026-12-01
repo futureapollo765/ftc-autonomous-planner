@@ -3,6 +3,8 @@ import { trackingWheelModel } from '../geometry/index.ts';
 import { resolvedGeometryWarnings, resolvePedroProject, type ResolvedPedroMotion, type PedroMove } from '../planning/pedro.ts';
 import { deviceIntegrationGuide, deviceJavaFiles, hasEnabledDevices } from '../export-devices/index.ts';
 import { markerRuntime } from './marker-runtime.ts';
+import { pedroProgramName } from './naming.ts';
+import { createPedroSetupProfile, pedroRouteCompatibility, type PedroSetupProfile } from './profile.ts';
 
 const javaDirectory = 'TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/';
 const packageLine = 'package org.firstinspires.ftc.teamcode.ftcplan;\n';
@@ -12,32 +14,95 @@ function number(value: number): string {
   return /[.e]/u.test(literal) ? literal : `${literal}.0`;
 }
 function constantName(key: string): string { return key.replace(/[A-Z]/g, character => `_${character}`).toUpperCase(); }
-function point(value: { x: number; y: number }): string { return `Vector2D.cartesian(${number(value.x)}, ${number(value.y)})`; }
-function path(move: PedroMove): string {
-  const geometry = move.type === 'line'
-    ? `new Line(${point(move.start)}, ${point(move.end)})`
-    : `new BezierCurve(${[move.start, ...move.controls, move.end].map(point).join(', ')})`;
-  const heading = move.headingMode === 'constant' ? `.constant(${number(move.start.heading)})`
-    : move.headingMode === 'linear' ? `.linear(${number(move.start.heading)}, ${number(move.end.heading)})` : '.tangent()';
-  const segment = `new AtomicPath(${geometry})${heading}`;
-  return move.speedLimit === undefined ? segment
-    : `withSpeed(${segment}, velocityLimit, ${number(move.speedLimit)})`;
-}
+const routeTypes = {
+  Pose: 'com.pedropathing.math.Pose',
+  Vector2D: 'com.pedropathing.math.Vector2D',
+  Line: 'com.pedropathing.paths.curves.Line',
+  BezierCurve: 'com.pedropathing.paths.curves.bezier.BezierCurve',
+  Path: 'com.pedropathing.paths.Path',
+  AtomicPath: 'com.pedropathing.paths.AtomicPath',
+  CompoundPath: 'com.pedropathing.paths.CompoundPath',
+} as const;
+type RouteType = keyof typeof routeTypes;
 
-function hasMoveTiming(motion: ResolvedPedroMotion): boolean {
-  return motion.operations.some(operation => 'speedLimit' in operation);
-}
+// javac limits both method bytecode and the number of constants in each class.
+// Split large initializers into small methods and distribute those methods across
+// private nested classes. The download is still a single source file.
+class LargeRouteArrays {
+  private holders: { name: string; methods: string[]; characters: number }[] = [];
+  private nextMethod = 0;
+  private nextHolder = 0;
+  constructor(private readonly programName: string) {}
 
-/** This class is also compiled and sampled by the desktop worker's geometry parity check. */
-export function generatePedroRoute(motion: ResolvedPedroMotion): string {
-  const speedArgument = hasMoveTiming(motion) ? 'com.pedropathing.config.ConfigVar<Double> velocityLimit' : '';
-  const timingMethods = speedArgument ? `
-    /** Geometry-only view for diagnostics. Pass the follower's own constraint for timed driving. */
-    public static Path[] paths() { return paths(null); }
-    private static Path withSpeed(Path path, ${speedArgument}, double speed) {
-        return velocityLimit == null ? path : path.with(velocityLimit.at(Math.min(velocityLimit.get(), speed)));
+  array(element: string, entries: string[], label: string, speedParameter = ''): string {
+    const literal = (items: string[]) => `new ${element}[]{${items.join(', ')}}`;
+    // Small inner arrays may be inlined into their parent's bounded initializer.
+    if (entries.length <= 2) return literal(entries);
+    const call = (body: string) => {
+      let holder = this.holders.at(-1);
+      if (!holder || holder.characters + body.length > 100_000) {
+        let name = 'PlannerRouteData' + this.nextHolder++;
+        if (name === this.programName) name = 'PlannerRouteData' + this.nextHolder++;
+        holder = {name, methods: [], characters: 0};
+        this.holders.push(holder);
+      }
+      const method = label + this.nextMethod++;
+      holder.methods.push(`        static ${element}[] ${method}(${speedParameter}) {\n            ${body}\n        }`);
+      holder.characters += body.length;
+      return `${holder.name}.${method}(${speedParameter ? 'velocityLimit' : ''})`;
+    };
+    const chunkSize = 64;
+    let parts = [];
+    for (let i = 0; i < entries.length; i += chunkSize) {
+      const chunk = entries.slice(i, i + chunkSize);
+      parts.push({size:chunk.length, source:call(`return ${literal(chunk)};`)});
     }
-` : '';
+    while (parts.length > 1) {
+      const next = [];
+      for (let i = 0; i < parts.length; i += chunkSize) {
+        const chunk = parts.slice(i, i + chunkSize);
+        let size = 0;
+        const copies = chunk.map(part => {
+          const offset = size;
+          size += part.size;
+          return `System.arraycopy(${part.source}, 0, result, ${offset}, ${part.size});`;
+        });
+        // For a Marker[][] the allocation is new Marker[size][].
+        const allocation = element.replace(/(\[\])*$/, `[${size}]$&`);
+        const body = [`${element}[] result = new ${allocation};`, ...copies, 'return result;'].join('\n            ');
+        next.push({size, source:call(body)});
+      }
+      parts = next;
+    }
+    return parts[0].source;
+  }
+
+  source() {
+    return this.holders.map(holder => `\n    private static final class ${holder.name} {\n${holder.methods.join('\n\n')}\n    }\n`).join('');
+  }
+}
+
+function routeSource(motion: ResolvedPedroMotion, program?: { className: string; title: string }): string {
+  const totalItems = motion.operations.reduce((size, op) =>
+    size + 1 + ('markers' in op ? op.markers?.length ?? 0 : 0), 0);
+  const large = totalItems > 128 ? new LargeRouteArrays(program?.className ?? 'PlannedPedroRoute') : undefined;
+  const speedArgument = 'com.pedropathing.config.ConfigVar<java.lang.Double> velocityLimit';
+  // A legal program name may itself be Pose, Line, etc. Qualify that type instead of importing it.
+  const type = (name: RouteType) => name === program?.className ? routeTypes[name] : name;
+  const imports = Object.entries(routeTypes).filter(([name]) => name !== program?.className)
+    .map(([, qualified]) => `import ${qualified};`).join('\n');
+  const point = (value: {x: number; y: number}) => `${type('Vector2D')}.cartesian(${number(value.x)}, ${number(value.y)})`;
+  const segment = (move: PedroMove) => {
+    const geometry = move.type === 'line'
+      ? `new ${type('Line')}(${point(move.start)}, ${point(move.end)})`
+      : `new ${type('BezierCurve')}(${[move.start, ...move.controls, move.end].map(point).join(', ')})`;
+    const heading = move.headingMode === 'constant' ? `.constant(${number(move.start.heading)})`
+      : move.headingMode === 'linear' ? `.linear(${number(move.start.heading)}, ${number(move.end.heading)})` : '.tangent()';
+    const base = `new ${type('AtomicPath')}(${geometry})${heading}`;
+    const limit = move.speedLimit ?? (program ? motion.constraints.maxWheelVel : undefined);
+    return limit === undefined ? base : `withSpeed(${base}, velocityLimit, ${number(limit)})`;
+  };
+  const markerType = program ? 'PlannedPedroRoute.Marker' : 'Marker';
   const paths: string[] = [];
   const kinds: number[] = [];
   const values: number[] = [];
@@ -54,10 +119,11 @@ export function generatePedroRoute(motion: ResolvedPedroMotion): string {
   let connectedMarkers: string[] = [];
   const flush = (reversal = false) => {
     if (!connected.length) return;
-    paths.push(`new CompoundPath(\n            ${connected.join(',\n            ')}\n        )`);
+    const segments = large ? large.array(type('Path'), connected, 'segments', speedArgument) : connected.join(',\n            ');
+    paths.push(`new ${type('CompoundPath')}(\n            ${segments}\n        )`);
     reversalStops.push(reversal);
-    markerGroups.push(`new Marker[]{${connectedMarkers.join(', ')}}`);
-    stepGroups.push(`new int[]{${connectedSteps.join(', ')}}`);
+    markerGroups.push(large ? large.array(markerType, connectedMarkers, 'segmentMarkers') : `new ${markerType}[]{${connectedMarkers.join(', ')}}`);
+    if (!program) stepGroups.push(large ? large.array('int', connectedSteps.map(String), 'stepIndices') : `new int[]{${connectedSteps.join(', ')}}`);
     connected = [];
     connectedSteps = []; connectedMarkers = [];
     addOperation(0, 0);
@@ -66,9 +132,9 @@ export function generatePedroRoute(motion: ResolvedPedroMotion): string {
     if (operation.type === 'line' || operation.type === 'bezier') {
       const segmentIndex = connected.length;
       const stepIndex = operation.stepIndex ?? operationIndex;
-      connected.push(path(operation)); connectedSteps.push(stepIndex);
+      connected.push(segment(operation)); connectedSteps.push(stepIndex);
       for (const marker of [...(operation.markers ?? [])].sort((a, b) => a.progress - b.progress)) {
-        connectedMarkers.push(`new Marker(${JSON.stringify(marker.id)}, ${stepIndex}, ${segmentIndex}, ${number(marker.progress)}, ${JSON.stringify(marker.deviceId)}, ${JSON.stringify(marker.command)}, ${number(marker.value ?? 0)})`);
+        connectedMarkers.push(`new ${markerType}(${JSON.stringify(marker.id)}, ${stepIndex}, ${segmentIndex}, ${number(marker.progress)}, ${JSON.stringify(marker.deviceId)}, ${JSON.stringify(marker.command)}, ${number(marker.value ?? 0)})`);
       }
       if (operation.stopAtEnd === 'reversal') flush(true);
     }
@@ -81,33 +147,98 @@ export function generatePedroRoute(motion: ResolvedPedroMotion): string {
     }
   }
   flush();
+  const startPose = `new ${type('Pose')}(${number(motion.start.x)}, ${number(motion.start.y)}, ${number(motion.start.heading)})`;
+  const pathArray = large ? large.array(type('Path'), paths, 'paths', speedArgument) : `new ${type('Path')}[]{
+        ${paths.join(',\n        ')}
+    }`;
+  const pathFactory = `static ${type('Path')}[] paths(${speedArgument}) { return ${pathArray}; }`;
+  const array = (typeName: string, entries: string[], label: string) =>
+    large ? large.array(typeName, entries, label) : `new ${typeName}[]{${entries.join(', ')}}`;
+  const opKinds = array('int', kinds.map(String), 'kinds');
+  const opValues = array('double', values.map(number), 'values');
+  const deviceIdArray = array('String', deviceIds.map(id => JSON.stringify(id)), 'deviceIds');
+  const commandArray = array('String', commands.map(command => JSON.stringify(command)), 'commands');
+  const stops = array('boolean', reversalStops.map(String), 'stops');
+  const markers = array(markerType + '[]', markerGroups, 'markerGroups');
+
+  if (program) {
+    const annotation = 'com.qualcomm.robotcore.eventloop.opmode.Autonomous';
+    return `${packageLine}
+// Generated by FTC Autonomous Planner.
+${imports}
+${program.className === 'Autonomous' ? '' : `import ${annotation};\n`}import static org.firstinspires.ftc.teamcode.ftcplan.PlannedPedroRoute.withSpeed;
+
+@${program.className === 'Autonomous' ? annotation : 'Autonomous'}(name = ${JSON.stringify(program.title)}, group = "Planner")
+public final class ${program.className} extends PlannedPedroAuto {
+    public ${program.className}() {
+        super(createRoutine());
+    }
+
+    private static PedroRoutine createRoutine() {
+        return new PedroRoutine(${startPose}, ${program.className}::paths,
+                ${opKinds}, ${opValues},
+                ${deviceIdArray}, ${commandArray},
+                ${stops}, ${markers});
+    }
+
+    private ${pathFactory}
+${large?.source() ?? ''}}
+`;
+  }
+
   return `${packageLine}
-import com.pedropathing.math.Pose;
-import com.pedropathing.math.Vector2D;
-import com.pedropathing.paths.curves.Line;
-import com.pedropathing.paths.curves.bezier.BezierCurve;
-import com.pedropathing.paths.Path;
-import com.pedropathing.paths.AtomicPath;
-import com.pedropathing.paths.CompoundPath;
+${imports}
 
 // Centered planner coordinates, inches and radians. Each CompoundPath ends before an intentional reversal.
 public final class PlannedPedroRoute {
     private PlannedPedroRoute() {}
-    public static Pose startPose() { return new Pose(${number(motion.start.x)}, ${number(motion.start.y)}, ${number(motion.start.heading)}); }
-${timingMethods}    public static Path[] paths(${speedArgument}) { return new Path[]{
-        ${paths.join(',\n        ')}
-    }; }
+    static PedroRoutine routine() {
+        return new PedroRoutine(startPose(), PlannedPedroRoute::paths, kinds(), values(),
+                deviceIds(), commands(), reversalStops(), markers());
+    }
+
+    public static Pose startPose() { return ${startPose}; }
+
+    /** Geometry-only view for diagnostics. Pass the follower's own constraint for timed driving. */
+    public static Path[] paths() { return paths(null); }
+    static Path withSpeed(Path path, ${speedArgument}, double speed) {
+        return velocityLimit == null ? path : path.with(velocityLimit.at(Math.min(velocityLimit.get(), speed)));
+    }
+    public ${pathFactory}
     // 0 = compound path, 1 = relative turn, 2 = wait, 3 = device command. Paths are consumed in order.
-    public static int[] kinds() { return new int[]{${kinds.join(', ')}}; }
-    public static double[] values() { return new double[]{${values.map(number).join(', ')}}; }
-    public static String[] deviceIds() { return new String[]{${deviceIds.map(value => JSON.stringify(value)).join(', ')}}; }
-    public static String[] commands() { return new String[]{${commands.map(value => JSON.stringify(value)).join(', ')}}; }
-    public static int[][] stepIndices() { return new int[][]{${stepGroups.join(', ')}}; }
-    public static boolean[] reversalStops() { return new boolean[]{${reversalStops.join(', ')}}; }
-    public static Marker[][] markers() { return new Marker[][]{${markerGroups.join(', ')}}; }
+    public static int[] kinds() { return ${opKinds}; }
+    public static double[] values() { return ${opValues}; }
+    public static String[] deviceIds() { return ${deviceIdArray}; }
+    public static String[] commands() { return ${commandArray}; }
+    public static int[][] stepIndices() { return ${array('int[]', stepGroups, 'stepGroups')}; }
+    public static boolean[] reversalStops() { return ${stops}; }
+    public static Marker[][] markers() { return ${markers}; }
 ${markerRuntime}
-}
+${large?.source() ?? ''}}
 `;
+}
+
+/** This class is also compiled and sampled by the desktop worker's geometry parity check. */
+export function generatePedroRoute(motion: ResolvedPedroMotion): string {
+  return routeSource(motion);
+}
+
+function exportIssues(project: Project) {
+  if (project.exportTarget !== 'pedro-3.0') throw new Error('Select the Pedro 3.0 export target');
+  const issues = validateProject(project, 'export');
+  const errors = issues.filter(issue => issue.severity === 'error');
+  if (errors.length) throw new Error(errors.map(issue => `${issue.path} — ${issue.message}`).join('\n'));
+  return issues;
+}
+
+/** A standalone menu entry for a TeamCode module with the shared Pedro runner installed. */
+export function exportPedroProgram(project: Project, title: string, knownTitles: readonly string[] = [], profile?: PedroSetupProfile) {
+  const name = pedroProgramName(title, knownTitles);
+  if (name.error) throw new Error(name.error);
+  exportIssues(project);
+  const problems = pedroRouteCompatibility(project, profile);
+  if (problems.length) throw new Error(problems.join('\n'));
+  return { filename: name.filename, source: routeSource(resolvePedroProject(project).motion, name) };
 }
 
 function generateConfiguration(project: Project, template: string): string {
@@ -166,7 +297,7 @@ function generateConfiguration(project: Project, template: string): string {
 }
 
 export const pedroTemplateNames = [
-  'PlannedPedroAuto', 'PlannedPedroConfig', 'PlannerPedroRobot', 'PlannerPedroLocalizer',
+  'PedroRoutine', 'PlannedPedroAuto', 'PlannedPedroConfig', 'PlannerPedroRobot', 'PlannerPedroLocalizer',
   'PlannerForesight', 'PlannerDriveRamp', 'PlannerHeadingControl', 'PlannerHeadingSettling', 'PlannerHardwareLookup', 'PlannerControlTrace',
   'ForesightHardwareFingerprint', 'ForesightCalibration', 'PlannerSensorCheck',
 ] as const;
@@ -179,10 +310,7 @@ export type PedroExportAssets = {
 
 /** Shared browser/CLI generator; templates are supplied by the host at build/load time. */
 export function exportPedroBundleWithAssets(project: Project, assets: PedroExportAssets): Record<string, string> {
-  if (project.exportTarget !== 'pedro-3.0') throw new Error('Select the Pedro 3.0 export target');
-  const issues = validateProject(project, 'export');
-  const errors = issues.filter(issue => issue.severity === 'error');
-  if (errors.length) throw new Error(errors.map(issue => `${issue.path} — ${issue.message}`).join('\n'));
+  const issues = exportIssues(project);
   const resolved = resolvePedroProject(project);
   const warnings = [...issues.filter(issue => issue.severity === 'warning'), ...resolvedGeometryWarnings(resolved.motion).map(message => ({path: 'routine', severity: 'warning' as const, message}))];
   if (project.routine.steps.some(step => step.type === 'spline')) warnings.push({path:'routine', severity:'warning', message:'Legacy spline endpoint tangents were converted to cubic Bezier controls with chord/3 handle lengths; review the converted curve geometry.'});
@@ -190,9 +318,7 @@ export function exportPedroBundleWithAssets(project: Project, assets: PedroExpor
   const hasDevices = hasEnabledDevices(project);
   const sources = pedroTemplateNames.map(name => {
     const template = assets.templates[name];
-    const source = name === 'PlannedPedroConfig' ? generateConfiguration(project, template)
-      : name === 'PlannedPedroAuto' ? template.replace('/* route speed constraint */',
-        hasMoveTiming(resolved.motion) ? 'robot.routeSpeedConstraint()' : '') : template;
+    const source = name === 'PlannedPedroConfig' ? generateConfiguration(project, template) : template;
     return [`${javaDirectory}${name}.java`, source];
   });
   return {
@@ -202,7 +328,7 @@ export function exportPedroBundleWithAssets(project: Project, assets: PedroExpor
     [`${javaDirectory}PlannedPedroRoute.java`]: generatePedroRoute(resolved.motion),
     'project.ftcplan.json': serializeProject(project),
     'resolved-motion.json': canonicalJson(resolved, 2) + '\n',
-    'manifest.json': JSON.stringify({ formatVersion: 1, backend: 'pedro-3.0', projectHash: projectHash(project), configurationHash: configurationHash(project), calibration: project.pedroCalibration?.provenance, dependencies: pins, warnings }, null, 2) + '\n',
+    'manifest.json': JSON.stringify({ formatVersion: 1, backend: 'pedro-3.0', projectHash: projectHash(project), configurationHash: configurationHash(project), calibration: project.pedroCalibration?.provenance, dependencies: pins, pedroSetup: createPedroSetupProfile(project), warnings }, null, 2) + '\n',
     'INTEGRATION.md': integrationGuide(project, pins, warnings.map(warning => warning.message), hasDevices),
   };
 }
@@ -220,7 +346,9 @@ function integrationGuide(project: Project, pins: PedroExportAssets['pins'], war
 
 ${warnings.length ? '## Export notes\n\n' + warnings.map(warning => '- ' + warning).join('\n') + '\n\n' : ''}## Install
 
-Use FTC SDK ${pins.ftcSdk}. Copy the exported ftcplan Java package into TeamCode. Keep your other OpModes. If updating an earlier export, merge any local changes to the same generated classes. Route, configuration and mechanism bindings are project-specific.
+Use FTC SDK ${pins.ftcSdk}. Copy the exported ftcplan Java package into TeamCode. This full setup installs the shared runner, the robot configuration and the default **FTC Planner Pedro Autonomous** route. When updating an older setup, merge any local changes to shared classes and keep your other OpModes.
+
+For each additional path, enter a program title and use **Export Pedro route (.java)**. Place the downloaded Java file in **TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/** beside PlannedPedroAuto.java and PedroRoutine.java. Build and upload the Robot Controller project, then select the title under Autonomous on the Driver Station. The same title updates the same Java file. The setup manifest records the runner and supported device commands for future route exports.
 
 Add Maven Central and https://maven.brott.dev/ to Gradle repositories. Add these dependencies in TeamCode:
 

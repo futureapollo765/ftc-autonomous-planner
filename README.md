@@ -27,7 +27,12 @@ in a modern browser. No installation, account or Java runtime is needed.
 **Save project** downloads a portable file; **Open project** restores it.
 The browser also keeps a recoverable local draft. Projects are not uploaded,
 and clearing site data removes the draft, so keep downloaded backups.
-**Export Java** generates the same robot code as the local app.
+For Pedro, enter a **Program title** and click **Export Pedro route (.java)**.
+Copy the downloaded file beside `PlannedPedroAuto.java` in TeamCode, build and
+upload. The Driver Station lists it under the entered title. For example,
+**Blue Hive** produces `BlueHive.java` and the menu entry **Blue Hive**.
+Use **Export full robot setup** to install the shared runtime the first time,
+change hardware bindings, or update the runtime. Road Runner uses **Export Java**.
 
 Online playback uses sampled geometry and estimated timing. Use the local
 edition for real-library preview and Road Runner commanded timing. Both editions
@@ -108,9 +113,9 @@ published. The GitHub Actions workflow rebuilds and deploys it after pushes to `
    or unavailable. **Planned device commands** shows commanded states, without
    live hardware feedback or mechanism physics.
 8. Save/Open readable project files, or use Undo/Redo for configuration and
-   route changes. Save before closing the page. **Export Java** downloads the
-   selected backend's Java sources, project, resolved route, manifest and
-   integration guide. The **Problems** bar at the bottom of the window shows
+   route changes. Save before closing the page. **Export Pedro route (.java)** downloads one autonomous program.
+   The full Pedro setup and the Road Runner ZIP include the shared sources,
+   project, resolved route, manifest and integration guide. The **Problems** bar at the bottom of the window shows
    whether the project is ready to export. Expand it to see errors (which block
    export) and warnings, grouped by area; **Go to** opens the setting that needs
    attention. The same messages appear next to the affected fields, and the
@@ -137,7 +142,8 @@ coordinates require an explicit +72 inch translation on each axis for a
 ```sh
 npm run planner -- validate examples/biobuzz-pedro.ftcplan.json
 npm run planner -- preview examples/biobuzz-pedro.ftcplan.json out/pedro-preview.json
-npm run planner -- export examples/biobuzz-pedro.ftcplan.json out/pedro-autonomous
+npm run planner -- export examples/biobuzz-pedro.ftcplan.json out/programs
+npm run planner -- export-setup examples/biobuzz-pedro.ftcplan.json out/pedro-setup
 ```
 
 The project's `exportTarget` selects the backend. For Road Runner, use
@@ -145,7 +151,11 @@ The project's `exportTarget` selects the backend. For Road Runner, use
 exits nonzero on errors; optional final arguments `project` or `preview` select
 a narrower purpose. Preview includes sampled poses, operation boundaries,
 duration and revision hashes; Pedro results also mark their timing as estimated.
-Export requires a new destination directory. Identical project data and dependency pins produce identical content.
+Pedro `export` writes a titled Java file in the destination directory. Re-export
+the same program there to update its generated file. Pass
+`--setup-manifest path/to/manifest.json` to check the selected robot setup.
+Pedro `export-setup` and Road Runner `export` require a new directory for the
+full bundle.
 
 Switching a legacy spline to Pedro approximates its endpoint tangents with cubic
 controls a third of the chord length away; it is not the original Road Runner

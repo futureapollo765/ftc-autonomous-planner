@@ -9,6 +9,7 @@ import {
 } from '../../../packages/geometry/index.ts'
 import type { IdealMotion } from '../../../packages/geometry/index.ts'
 import './robot-inspector.css'
+import { PedroSetupProfilePanel, type usePedroSetupProfile } from './PedroSetupProfile.tsx'
 import { PedroSettings } from './PedroSettings.tsx'
 import { ActuatorGroupInspector } from './ActuatorGroupInspector.tsx'
 import { DeviceInspector } from './DeviceInspector.tsx'
@@ -22,6 +23,7 @@ import {
 export type RobotFocus = IssueTarget & { nonce: number }
 
 interface RobotInspectorProps {
+  pedroSetup: ReturnType<typeof usePedroSetupProfile>
   project: Project
   onChange: (mutate: (draft: Project) => void) => void
   section: RobotSection
@@ -332,7 +334,7 @@ const calibrationLabels: Record<typeof CALIBRATION_KEYS[number], string> = {
   headingVelGain: 'Heading velocity gain',
 }
 
-export function RobotInspector({ project, onChange, section, onSectionChange, focus, onNotify }: RobotInspectorProps) {
+export function RobotInspector({ project, pedroSetup, onChange, section, onSectionChange, focus, onNotify }: RobotInspectorProps) {
   const [motion, setMotion] = useState<IdealMotion>('forward')
   const [wheelRole, setWheelRole] = useState<WheelRole>('frontLeft')
   const [selectedPod, setSelectedPod] = useState(0)
@@ -482,6 +484,7 @@ export function RobotInspector({ project, onChange, section, onSectionChange, fo
     {(section === 'drivetrain' || section === 'localization') && stage}
 
     {section === 'hardware' && <>
+      {isPedro && <PedroSetupProfilePanel setup={pedroSetup} />}
       <HardwareMap project={project} onChange={onChange} onNotify={onNotify}
         onOpenWheel={role => { setWheelRole(role); goTo('drivetrain') }}
         onOpenImu={() => goTo('localization')}

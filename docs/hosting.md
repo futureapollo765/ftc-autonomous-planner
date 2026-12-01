@@ -40,9 +40,9 @@ soft limit does not apply to this custom Actions workflow.
 
 **Save project** downloads a portable `.ftcplan.json` file. Save it somewhere
 durable, and use **Open project** to continue on this or another device. Opening
-a file reads it in the browser; it is not uploaded to GitHub. **Export Java**
-downloads a ZIP containing the generated sources, project, resolved route,
-manifest and integration guide.
+a file reads it in the browser; it is not uploaded to GitHub. **Export Pedro route (.java)** downloads one named autonomous program.
+**Export full robot setup** downloads the shared Pedro runtime, bindings and
+manifest. The Road Runner **Export Java** action downloads its full ZIP.
 
 The browser also keeps a local working draft when storage is available. This
 draft belongs to the site's address and this browser profile. It is not cloud

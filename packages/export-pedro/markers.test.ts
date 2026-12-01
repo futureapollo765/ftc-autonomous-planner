@@ -173,7 +173,7 @@ public final class MarkerHarness {
 }`);
     const dependency = fileURLToPath(new URL('../../jvm/pedro-worker/.build/com.pedropathing-core-3.0.2.jar',import.meta.url));
     execFileSync(process.execPath,[fileURLToPath(new URL('../../jvm/pedro-worker/worker.mjs',import.meta.url)),'build'],{stdio:'pipe'});
-    execFileSync('javac',['--release','8','-cp',dependency,'-d',temp,route,harness],{stdio:'pipe'});
+    execFileSync('javac',['--release','8','-cp',dependency,'-d',temp,route,fileURLToPath(new URL('./templates/PedroRoutine.java',import.meta.url)),harness],{stdio:'pipe'});
     assert.match(execFileSync('java',['-cp',[temp,dependency].join(delimiter),'MarkerHarness'],{encoding:'utf8'}), /marker lifecycle passed/);
     const bundle = await exportPedroBundle(projectWithMarkers());
     const auto = bundle['TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/PlannedPedroAuto.java'];

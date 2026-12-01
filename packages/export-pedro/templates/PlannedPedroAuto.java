@@ -20,7 +20,17 @@ import static org.firstinspires.ftc.teamcode.ftcplan.PlannedPedroConfig.*;
 
 /** Runs the exported centered-field route; hardware/tuning setup is in INTEGRATION.md. */
 @Autonomous(name = "FTC Planner Pedro Autonomous", group = "Planner")
-public final class PlannedPedroAuto extends LinearOpMode {
+public class PlannedPedroAuto extends LinearOpMode {
+    private final PedroRoutine routine;
+
+    public PlannedPedroAuto() {
+        this(PlannedPedroRoute.routine());
+    }
+
+    PlannedPedroAuto(PedroRoutine routine) {
+        this.routine = routine;
+    }
+
     private PlannerPedroRobot robot;
     private PlannedDevices devices;
     private String phase = "INIT", error = "", operation = "Not started";
@@ -30,7 +40,7 @@ public final class PlannedPedroAuto extends LinearOpMode {
     private double headingLinearBrake, headingQuadraticBrake;
     private double targetHeadingRadians;
 
-    @Override public void runOpMode() throws InterruptedException {
+    @Override public final void runOpMode() throws InterruptedException {
         Throwable primary = null;
         try {
             runRoute();
@@ -51,11 +61,11 @@ public final class PlannedPedroAuto extends LinearOpMode {
 
     private void runRoute() throws InterruptedException {
         Path[] paths = null;
-        int[] kinds = null;
-        double[] values = null;
-        String[] deviceIds = null, commands = null;
-        boolean[] reversalStops = null;
-        PlannedPedroRoute.Marker[][] markers = null;
+        int[] kinds = routine.kinds;
+        double[] values = routine.values;
+        String[] deviceIds = routine.deviceIds, commands = routine.commands;
+        boolean[] reversalStops = routine.reversalStops;
+        PlannedPedroRoute.Marker[][] markers = routine.markers;
         try {
             telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
             telemetry.setMsTransmissionInterval(100);
@@ -66,18 +76,12 @@ public final class PlannedPedroAuto extends LinearOpMode {
                 positionTolerance = POSITION_TOLERANCE;
                 headingTolerance = HEADING_TOLERANCE;
                 velocityTolerance = VELOCITY_TOLERANCE;
-                targetHeadingRadians = PlannedPedroRoute.startPose().heading();
-                robot = new PlannerPedroRobot(hardwareMap, PlannedPedroRoute.startPose());
+                targetHeadingRadians = routine.startPose.heading();
+                robot = new PlannerPedroRobot(hardwareMap, routine.startPose);
                 headingLinearBrake = robot.headingLinearBrake();
                 headingQuadraticBrake = robot.headingQuadraticBrake();
                 devices = new PlannedDevices(hardwareMap);
-                paths = PlannedPedroRoute.paths(/* route speed constraint */);
-                kinds = PlannedPedroRoute.kinds();
-                values = PlannedPedroRoute.values();
-                deviceIds = PlannedPedroRoute.deviceIds();
-                commands = PlannedPedroRoute.commands();
-                reversalStops = PlannedPedroRoute.reversalStops();
-                markers = PlannedPedroRoute.markers();
+                paths = routine.paths.apply(robot.routeSpeedConstraint());
                 validateExport(paths, kinds, values, deviceIds, commands, markers, reversalStops);
                 phase = "READY";
             } catch (RuntimeException failure) {
@@ -351,7 +355,7 @@ public final class PlannedPedroAuto extends LinearOpMode {
         telemetry.addData("IMU mounting confirmed", IMU_ORIENTATION_CONFIRMED);
         telemetry.addData("Pedro tuning", robot == null ? "Not initialized"
                 : robot.calibrationStatus());
-        Pose start = PlannedPedroRoute.startPose();
+        Pose start = routine.startPose;
         telemetry.addData("Start placement", "Centered field (%.2f, %.2f) in, heading %.2f deg from +X",
                 start.x(), start.y(), Math.toDegrees(start.heading()));
         if (robot != null) {

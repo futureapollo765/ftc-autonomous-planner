@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { zipSync, strToU8, type Zippable } from "fflate";
 import {
@@ -34,6 +34,10 @@ import { createPathMarker, movePathMarker, pathMarkers, updatePathMarkerCommand 
 import { MoveTimingEditor } from './MoveTimingEditor.tsx';
 import { DeviceActionEditor, deviceActionSummary } from "./DeviceActionEditor.tsx";
 import { DevicePreview } from "./DevicePreview.tsx";
+import { pedroProgramName } from "../../../packages/export-pedro/naming.ts";
+import { pedroRouteCompatibility } from "../../../packages/export-pedro/profile.ts";
+import { usePedroSetupProfile } from "./PedroSetupProfile.tsx";
+import { useProgramTitles } from "./programTitles.ts";
 import { browserOnly, exportProject, loadServerProject, previewProject } from "./services.ts";
 import { MAX_PROJECT_BYTES, projectFile, readDraft, saveDraft, type DraftState } from "./drafts.ts";
 import { NumberInput, SelectInput } from "./fields.tsx";
@@ -73,6 +77,10 @@ function App() {
   }>(() => ({ past: [], present: startupDraft.project ?? pedroExampleProject(), future: [] }));
   const project = history.present;
   const isPedro = project.exportTarget === "pedro-3.0";
+  const programs = useProgramTitles();
+  const setup = usePedroSetupProfile();
+  const programName = isPedro ? pedroProgramName(project.name, programs.titles) : undefined;
+  const setupIssues = useMemo(() => isPedro ? pedroRouteCompatibility(project, setup.profile) : [], [isPedro, project, setup.profile]);
   const devices = actionTargets(project);
   const previewLabel = browserOnly ? "Browser path preview" : isPedro ? "Pedro path preview" : "Road Runner trajectory preview";
   const draftBaseline = useRef(startupDraft.raw);
@@ -208,16 +216,16 @@ function App() {
     if (!issues.length) setProblemsOpen(false);
   }, [issues.length]);
   useEffect(() => {
-    if (browserOnly) return;
+    if (browserOnly) {
+      if (startupDraft.project?.exportTarget === 'pedro-3.0') programs.remember(startupDraft.project.name);
+      return;
+    }
     let active = true;
     loadServerProject()
       .then((value) => {
-        if (active)
-          setHistory({
-            past: [],
-            present: value,
-            future: [],
-          });
+        if (!active) return;
+        setHistory({ past: [], present: value, future: [] });
+        if (value.exportTarget === 'pedro-3.0') programs.remember(value.name);
       })
       .catch((error) => notifyError(error, 'The local project could not be opened.'));
     return () => {
@@ -348,12 +356,39 @@ function App() {
     }
     return point;
   };
-  const exportJava = async () => {
+  const validForExport = () => {
     if (errors.length) {
       setProblemsOpen(true);
       notify(`Fix ${errors.length} error${errors.length === 1 ? '' : 's'} listed under Problems before exporting Java.`, 'error');
+      return false;
+    }
+    return true;
+  };
+
+  const exportRoute = async () => {
+    if (!validForExport()) return;
+    if (setupIssues.length) {
+      notify('Update the selected robot setup before exporting this route.', 'error', setupIssues);
       return;
     }
+    try {
+      const { exportPedroProgram } = await import("../../../packages/export-pedro/core.ts");
+      const startDownload = () => {
+        const file = exportPedroProgram(project, project.name, programs.knownTitles(), setup.profile);
+        const conflict = programs.remember(project.name);
+        if (conflict) throw new Error(conflict);
+        download(file.filename, file.source, 'text/x-java-source;charset=utf-8');
+        notify(file.filename + ' exported. Place it beside PlannedPedroAuto.java in TeamCode.', 'success');
+      };
+      if (navigator.locks) await navigator.locks.request(draftKey + ':program-export', startDownload);
+      else startDownload();
+    } catch (error) {
+      notifyError(error, 'Route export failed.');
+    }
+  };
+
+  const exportSetup = async () => {
+    if (!validForExport()) return;
     try {
       if (browserOnly) projectFile(project);
       const value = await exportProject(project);
@@ -373,6 +408,7 @@ function App() {
         zipSync(files) as BlobPart,
         "application/zip",
       );
+      if (isPedro) setup.rememberExport(project);
       notify(
         "Java bundle exported. See INTEGRATION.md for the pinned FTC template and tuning requirements.",
         "success",
@@ -409,20 +445,27 @@ function App() {
             onClick={() => {
               try {
                 download("project.ftcplan.json", projectFile(project), "application/json");
+                if (isPedro) programs.remember(project.name);
                 notify('Project file download started. Open project restores this file on any device.', 'success');
               } catch (error) { notifyError(error, 'The project could not be saved.'); }
             }}
           >
             Save project
           </button>
-          <button
-            className="primary"
-            aria-disabled={errors.length > 0}
-            title={errors.length ? `Fix ${errors.length} error${errors.length === 1 ? '' : 's'} before exporting` : 'Download the Java bundle'}
-            onClick={exportJava}
-          >
-            Export Java ↗
-          </button>
+          {isPedro && <button onClick={exportSetup} aria-disabled={errors.length > 0}
+            title="Download the shared Java runtime, hardware configuration and setup guide">
+            Export full robot setup
+          </button>}
+          <div className="primary-export">
+            <button className="primary"
+              aria-disabled={errors.length > 0 || !!programName?.error || setupIssues.length > 0}
+              aria-describedby={isPedro ? 'pedro-export-details' : undefined}
+              onClick={isPedro ? exportRoute : exportSetup}>
+              {isPedro ? 'Export Pedro route (.java)' : 'Export Java ↗'}
+            </button>
+            {programName?.filename && programName.className !== project.name &&
+              <code className="export-filename">{programName.filename}</code>}
+          </div>
         </div>
       </header>
       <input
@@ -439,6 +482,7 @@ function App() {
               const loaded = parseProject(await file.text());
               projectFile(loaded);
               replace(loaded);
+              if (loaded.exportTarget === 'pedro-3.0') programs.remember(loaded.name);
               notify(`Loaded ${file.name}`, 'success');
             }
           } catch (error) {
@@ -448,12 +492,13 @@ function App() {
         }}
       />
       <div className="project-bar">
+        {isPedro && <label className="program-title-label" htmlFor="project-title">Program title</label>}
         <input
-          className="project-name"
-          aria-label="Project name"
+          id="project-title" className="project-name"
+          aria-label={isPedro ? "Program title" : "Project name"}
           data-path="name"
-          aria-invalid={issues.some(issue => issue.path === 'name') || undefined}
-          placeholder="Name this project"
+          aria-invalid={!!programName?.error || issues.some(issue => issue.path === 'name') || undefined}
+          placeholder={isPedro ? "Enter the autonomous menu title" : "Name this project"}
           value={project.name}
           onChange={(event) =>
             change((draft) => {
@@ -479,6 +524,16 @@ function App() {
           </button>
         </div>
       </div>
+      {isPedro && <div id="pedro-export-details" className="route-export-details" aria-live="polite">
+        {programName?.error && <p className="route-export-problem">{programName.error}</p>}
+        {setupIssues.length > 0 ? <>
+          <ul className="route-export-problem">{setupIssues.map(message => <li key={message}>{message}</li>)}</ul>
+          <button className="text-button" onClick={() => {
+            setTab('robot'); setRobotSection('hardware');
+            setReveal({path: 'pedroSetup', nonce: Date.now()});
+          }}>Review robot setup</button>
+        </> : !setup.profile && <p>Requires the single-file Pedro runner in TeamCode.</p>}
+      </div>}
       {browserOnly && (storageInfoOpen || draftPaused) && <div className={`browser-storage${draftPaused ? ' paused' : ''}`} role="status">
         <div><strong>{draftStatus}</strong><p>Use <b>Save project</b> for a backup or to move between devices. Files are opened and exported on your device; project data is not uploaded. Clearing browser data removes the draft.</p></div>
         {draftPaused && <div className="storage-actions">
@@ -520,7 +575,7 @@ function App() {
             </button>
           </nav>
           {tab === "robot" ? (
-            <RobotInspector project={project} onChange={change} section={robotSection} onSectionChange={setRobotSection}
+            <RobotInspector project={project} pedroSetup={setup} onChange={change} section={robotSection} onSectionChange={setRobotSection}
               focus={robotFocus} onNotify={notify} />
           ) : (
             <>

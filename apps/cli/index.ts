@@ -5,12 +5,14 @@ import { parseProject, validateProject } from "../../packages/project/index.ts";
 import { resolveForBackend } from "../../packages/planning/select.ts";
 import { compileMotion } from "../../packages/planning/worker.ts";
 import { exportBundle } from "../../packages/export/index.ts";
+import { writePedroRoute } from "./pedro-route.ts";
+import { readPedroSetupManifest } from "../../packages/export-pedro/profile.ts";
 
 async function main() {
-  const [command, filename, output] = process.argv.slice(2);
+  const [command, filename, output, option, manifest, ...extra] = process.argv.slice(2);
   if (!command || command === "help") {
     console.log(
-      "Usage: npm run planner -- open [project.ftcplan.json]\n       npm run planner -- validate <project> [project|preview|export]\n       npm run planner -- preview <project> [samples.json]\n       npm run planner -- export <project> <new-output-directory>",
+      "Usage: npm run planner -- open [project.ftcplan.json]\n       npm run planner -- validate <project> [project|preview|export]\n       npm run planner -- preview <project> [samples.json]\n       npm run planner -- export <project> <output-directory> [--setup-manifest <manifest.json>]\n       npm run planner -- export-setup <project> <new-output-directory>",
     );
     return;
   }
@@ -56,8 +58,17 @@ async function main() {
     } else process.stdout.write(result);
     return;
   }
-  if (command === "export") {
-    if (!output) throw new Error("Specify a new export directory.");
+  if (command === "export" || command === "export-setup") {
+    if (option && (command !== "export" || project.exportTarget !== "pedro-3.0" || option !== "--setup-manifest" || !manifest || extra.length)) {
+      throw new Error("Use --setup-manifest <manifest.json> with a single-file Pedro export.");
+    }
+    if (!output) throw new Error("Specify an output directory.");
+    if (command === "export" && project.exportTarget === "pedro-3.0") {
+      const profile = manifest ? readPedroSetupManifest(await readFile(resolve(manifest), "utf8")) : undefined;
+      const file = await writePedroRoute(project, resolve(output), profile);
+      console.log(`Exported ${file} for FTC menu “${project.name}”`);
+      return;
+    }
     const bundle = await exportBundle(project);
     const destination = resolve(output);
     // Reserve a fresh output directory, so failed retries cannot mix old and new bundles.

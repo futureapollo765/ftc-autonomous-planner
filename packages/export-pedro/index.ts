@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import type { Project } from '../project/index.ts';
 import { exportPedroBundleWithAssets, pedroTemplateNames, type PedroExportAssets } from './core.ts';
 
-export { generatePedroRoute } from './core.ts';
+export { generatePedroRoute, exportPedroProgram } from './core.ts';
 
 export async function exportPedroBundle(project: Project): Promise<Record<string, string>> {
   const [pins, templateEntries, trackingMath] = await Promise.all([

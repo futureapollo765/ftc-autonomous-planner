@@ -23,12 +23,12 @@ export function createSdkFixture(): Project {
   const motor = createDevice(base, 'motor');
   const servo = createDevice(base, 'continuous-servo');
   base.robot.devices = [
-    { ...motor, enabled: true, id: 'test-output-a', hardwareName: 'testMotor', direction: -1 },
+    { ...motor, enabled: true, id: 'device-1', hardwareName: 'testMotor', direction: -1 },
     { ...servo, enabled: true, id: 'test-output-b', hardwareName: 'testServo' },
   ];
   base.robot.actuatorGroups = [{
     id: 'test-pair', label: 'Paired axes',
-    members: [{deviceId: 'test-output-a', scale: 1}, {deviceId: 'test-output-b', scale: -.5}],
+    members: [{deviceId: 'device-1', scale: 1}, {deviceId: 'test-output-b', scale: -.5}],
   }];
   base.routine = {
     start: { x: 0, y: 0, heading: Math.PI / 2 },
@@ -49,4 +49,32 @@ export function createSdkFixture(): Project {
     strafeQuadraticBrake: .005, headingLinearBrake: .09, headingQuadraticBrake: -.007,
   });
   return project;
+}
+
+// Two menu programs for the same installed hardware. They also exercise titles
+// that need filename conversion without sharing the full setup's default route.
+export function createProgramFixtures(): Project[] {
+  const straight = createSdkFixture();
+  straight.name = 'Blue Hive';
+  straight.routine = {
+    start: {x: 2, y: 3, heading: 0},
+    steps: [{type: 'line', x: 22, y: 3, timing: {mode: 'speed', speed: 11}}],
+  };
+  const cycle = createSdkFixture();
+  cycle.name = '4PointCycle';
+  cycle.routine = {
+    start: {x: -4, y: 1, heading: 0},
+    steps: [
+      {type: 'line', x: 6, y: 1, timing: {mode: 'speed', speed: 7}},
+      {type: 'bezier', x: 14, y: 11, control1: {x: 11, y: 1}, control2: {x: 14, y: 5},
+        headingMode: 'linear', endHeading: Math.PI / 2, timing: {mode: 'duration', seconds: 4},
+        markers: [{id: 'collect', deviceId: 'device-1', command: 'power', value: .4, progress: .45}]},
+      {type: 'line', x: 14, y: 5},
+      {type: 'wait', seconds: .45},
+      {type: 'device', deviceId: 'device-1', command: 'stop'},
+      {type: 'turn', angle: Math.PI / 4},
+      {type: 'line', x: 18, y: 5},
+    ],
+  };
+  return [straight, cycle];
 }

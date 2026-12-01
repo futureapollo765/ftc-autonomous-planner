@@ -40,7 +40,7 @@ test('visually configures intake and flywheel, schedules persistent commands, an
   await page.getByRole('button',{name:'+ Device action',exact:true}).click();
   await page.getByRole('combobox',{name:'Action device',exact:true}).selectOption({label:'Flywheel'});
   await page.getByLabel('Target speed (RPM)',{exact:true}).fill('7000');
-  await expect(page.getByRole('button',{name:/Export Java/})).toBeDisabled();
+  await expect(page.getByRole('button',{name:/Export full robot setup/})).toBeDisabled();
   await page.getByLabel('Target speed (RPM)',{exact:true}).fill('4000');
   await page.getByRole('button',{name:'+ Wait',exact:true}).click();
   await page.getByLabel('Wait duration (s)',{exact:true}).fill('2');
@@ -62,10 +62,10 @@ test('visually configures intake and flywheel, schedules persistent commands, an
   const bytes=await download(page,/^Save project$/), saved=parseProject(bytes.toString());
   expect(saved.robot.devices?.map(device=>device.label)).toEqual(['Collector','Flywheel']);
   expect(saved.routine.steps.map(step=>step.type)).toEqual(['device','device','wait','bezier','device','bezier','wait']);
-  await page.getByRole('textbox',{name:'Project name'}).fill('Temporary');
+  await page.getByRole('textbox',{name:'Program title'}).fill('Temporary');
   await page.getByLabel('Load project file').setInputFiles({name:'devices.ftcplan.json',mimeType:'application/json',buffer:bytes});
-  await expect(page.getByRole('textbox',{name:'Project name'})).toHaveValue(saved.name);
-  const files=unzipSync(await download(page,/Export Java/));
+  await expect(page.getByRole('textbox',{name:'Program title'})).toHaveValue(saved.name);
+  const files=unzipSync(await download(page,/Export full robot setup/));
   expect(files[prefix+'PlannerHardwareLookup.java']).toBeDefined();
   expect(strFromU8(files[prefix+'PlannedDevices.java'])).toContain('"shooter"');
   expect(strFromU8(files[prefix+'PlannedDevices.java'])).toContain('value * counts / 60.0');
@@ -111,7 +111,7 @@ test('servo and continuous-servo configuration exports Road Runner and preserves
   // A device still used by the route asks for confirmation first.
   await expect(page.getByText('1 action will need a new device.')).toBeVisible();
   await page.getByRole('button',{name:'Remove',exact:true}).click();
-  await expect(page.locator('.validation')).toContainText('removed or is missing');
+  await expect(page.locator('.validation')).toContainText('"device-1" for this position command was removed or is missing');
   await addDevice(page,'servo','replacement');
   const saved=parseProject((await download(page,/^Save project$/)).toString());
   expect(saved.robot.devices?.some(device=>device.id==='device-1')).toBe(false);
@@ -152,10 +152,10 @@ test('edits a mixed actuator group and previews its individual outputs from one 
   await member.selectOption(spindle.id);
   await page.getByLabel('Output scale for Spindle', {exact:true}).fill('-0.5');
   await member.selectOption(pivot.id);
-  await expect(page.getByRole('button', {name:/Export Java/})).toBeDisabled();
+  await expect(page.getByRole('button', {name:/Export full robot setup/})).toBeDisabled();
   await page.getByLabel('Pivot position at −100%', {exact:true}).fill('.2');
   await page.getByLabel('Pivot position at +100%', {exact:true}).fill('.8');
-  await expect(page.getByRole('button', {name:/Export Java/})).toBeEnabled();
+  await expect(page.getByRole('button', {name:/Export full robot setup/})).toBeEnabled();
   await page.getByRole('button', {name:'Autonomous route', exact:true}).click();
   await page.getByRole('button', {name:/^Path action:/}).click();
   await page.getByLabel('Action device', {exact:true}).selectOption({label:'Linked axes (group)'});
@@ -173,7 +173,7 @@ test('edits a mixed actuator group and previews its individual outputs from one 
   await expect(page.getByTestId(`device-state-${pivot.id}`)).toContainText('Position 0.65');
   const move = saved.routine.steps[0];
   expect('x' in move && move.markers?.[0].deviceId).toBe(group.id);
-  const files = unzipSync(await download(page, /Export Java/));
+  const files = unzipSync(await download(page, /Export full robot setup/));
   expect(strFromU8(files[prefix+'PlannedDevices.java'])).toContain(`case "${group.id}"`);
   expect(strFromU8(files[prefix+'PlannedPedroRoute.java'])).toContain(`"${group.id}", "power", 0.5`);
 });

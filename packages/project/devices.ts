@@ -203,7 +203,7 @@ export function validateDevices(project: Project): Issue[] {
   }
   for (const {step,path} of actions) {
     const device = targets.find(device => device.id === step.deviceId);
-    if (!device) { add(`${path}.deviceId`, 'Choose an existing device; the referenced device was removed or is missing.'); continue; }
+    if (!device) { add(`${path}.deviceId`, `The device or group "${step.deviceId}" for this ${step.command} command was removed or is missing. Select a configured target or add its binding in Robot inspector.`); continue; }
     if (!device.enabled) add(`${path}.deviceId`, `Enable and configure ${device.label} before using it in the route.`);
     if (step.command === 'stop') {
       if (step.value !== undefined) add(`${path}.value`, 'A stop command does not take a value.');
@@ -211,7 +211,7 @@ export function validateDevices(project: Project): Issue[] {
       continue;
     }
     const expected = defaultDeviceCommand(device).command;
-    if (step.command !== expected) add(`${path}.command`, `This device uses ${expected} commands. Update the action to match its control mode.`);
+    if (step.command !== expected) add(`${path}.command`, `${device.label} (${device.id}) uses ${expected} commands. Change this ${step.command} action to match its control mode.`);
     if (step.value === undefined) { add(`${path}.value`, 'Enter the device command value.'); continue; }
     if (step.command === 'position' && device.kind === 'servo' && (step.value < device.minPosition || step.value > device.maxPosition)) add(`${path}.value`, 'Keep the target inside the configured servo position range.');
     if (step.command === 'power' && device.kind !== 'servo' && Math.abs(step.value) > device.maxPower) add(`${path}.value`, 'Keep the power within this device’s configured limit.');

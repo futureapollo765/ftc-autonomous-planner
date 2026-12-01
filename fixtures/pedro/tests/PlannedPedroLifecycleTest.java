@@ -86,7 +86,6 @@ public class PlannedPedroLifecycleTest {
         try (MockedStatic<FtcDashboard> dashboards = mockStatic(FtcDashboard.class);
              MockedStatic<RobotLog> log = mockStatic(RobotLog.class);
              MockedConstruction<MultipleTelemetry> telemetry = mockConstruction(MultipleTelemetry.class);
-             MockedStatic<PlannedPedroRoute> route = mockStatic(PlannedPedroRoute.class);
              MockedConstruction<PlannerPedroRobot> robots = mockConstruction(PlannerPedroRobot.class, (robot, unused) -> {
                  field(robot, "follower", follower);
                  field(robot, "localizer", localizer);
@@ -96,15 +95,12 @@ public class PlannedPedroLifecycleTest {
                      doAnswer(call -> { stopped.set(true); return null; }).when(bindings).apply("first", "power", 0.5))) {
             dashboards.when(FtcDashboard::getInstance).thenReturn(dashboard);
             // An invalid operation count makes INIT fail after both owners have been acquired.
-            route.when(PlannedPedroRoute::startPose).thenReturn(start);
-            route.when(() -> PlannedPedroRoute.paths(nullable(ConfigVar.class))).thenReturn(kind == PATH ? new Path[]{path} : new Path[0]);
-            route.when(PlannedPedroRoute::kinds).thenReturn(new int[]{kind, DEVICE});
-            route.when(PlannedPedroRoute::values).thenReturn(badInit ? new double[0] :
-                    new double[]{kind == DEVICE ? .5 : 1, .5});
-            route.when(PlannedPedroRoute::deviceIds).thenReturn(new String[]{"first", "sentinel"});
-            route.when(PlannedPedroRoute::commands).thenReturn(new String[]{"power", "power"});
-            route.when(PlannedPedroRoute::markers).thenReturn(new PlannedPedroRoute.Marker[kind == PATH ? 1 : 0][0]);
-            route.when(PlannedPedroRoute::reversalStops).thenReturn(new boolean[kind == PATH ? 1 : 0]);
+            int pathCount = kind == PATH ? 1 : 0;
+            field(auto, "routine", new PedroRoutine(start,
+                    limit -> kind == PATH ? new Path[]{path} : new Path[0], new int[]{kind, DEVICE},
+                    badInit ? new double[0] : new double[]{kind == DEVICE ? .5 : 1, .5},
+                    new String[]{"first", "sentinel"}, new String[]{"power", "power"},
+                    new boolean[pathCount], new PlannedPedroRoute.Marker[pathCount][0]));
 
             if (forceStop) {
                 ForceStopException failure = assertThrows(ForceStopException.class, auto::runOpMode);
@@ -200,7 +196,6 @@ public class PlannedPedroLifecycleTest {
         try (MockedStatic<FtcDashboard> dashboards = mockStatic(FtcDashboard.class);
              MockedStatic<RobotLog> log = mockStatic(RobotLog.class);
              MockedConstruction<MultipleTelemetry> telemetry = mockConstruction(MultipleTelemetry.class);
-             MockedStatic<PlannedPedroRoute> route = mockStatic(PlannedPedroRoute.class, CALLS_REAL_METHODS);
              MockedConstruction<PlannerPedroRobot> robots = mockConstruction(PlannerPedroRobot.class, (robot, unused) -> {
                  field(robot, "follower", follower);
                  field(robot, "localizer", localizer);
@@ -214,19 +209,16 @@ public class PlannedPedroLifecycleTest {
                      }).when(bindings).apply(anyString(), anyString(), anyDouble()))) {
             FtcDashboard dashboard = mock(FtcDashboard.class);
             dashboards.when(FtcDashboard::getInstance).thenReturn(dashboard);
-            route.when(() -> PlannedPedroRoute.paths(nullable(ConfigVar.class))).thenReturn(new Path[]{incoming, outgoing});
             boolean pause = arrival == Arrival.DWELL;
             int[] kinds = pause ? new int[]{PATH, DEVICE, WAIT, PATH} : new int[]{PATH, PATH};
-            route.when(PlannedPedroRoute::kinds).thenReturn(kinds);
-            route.when(PlannedPedroRoute::values).thenReturn(new double[kinds.length]);
-            route.when(PlannedPedroRoute::deviceIds).thenReturn(pause ? new String[]{"", "act", "", ""} : new String[]{"", ""});
-            route.when(PlannedPedroRoute::commands).thenReturn(pause ? new String[]{"", "stop", "", ""} : new String[]{"", ""});
-            route.when(PlannedPedroRoute::reversalStops).thenReturn(new boolean[]{true, false});
-            route.when(PlannedPedroRoute::markers).thenReturn(new PlannedPedroRoute.Marker[][]{
-                    {new PlannedPedroRoute.Marker("near", 0, 0, .9, "near", "power", .5),
-                     new PlannedPedroRoute.Marker("end", 0, 0, 1, "end", "stop", 0)},
-                    {new PlannedPedroRoute.Marker("out", 1, 0, 0, "out", "power", -.5)}
-            });
+            field(auto, "routine", new PedroRoutine(new Pose(0, -24, 0), limit -> new Path[]{incoming, outgoing},
+                    kinds, new double[kinds.length], pause ? new String[]{"", "act", "", ""} : new String[]{"", ""},
+                    pause ? new String[]{"", "stop", "", ""} : new String[]{"", ""}, new boolean[]{true, false},
+                    new PlannedPedroRoute.Marker[][]{
+                        {new PlannedPedroRoute.Marker("near", 0, 0, .9, "near", "power", .5),
+                         new PlannedPedroRoute.Marker("end", 0, 0, 1, "end", "stop", 0)},
+                        {new PlannedPedroRoute.Marker("out", 1, 0, 0, "out", "power", -.5)}
+                    }));
 
             auto.runOpMode();
             verify(follower).follow(incoming);

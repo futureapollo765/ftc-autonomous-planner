@@ -34,9 +34,9 @@ public class PlannedDevicesTest {
 
     @Test public void commandsLatchAfterStartAndOutputsStopOnClose() {
         PlannedDevices devices = open();
-        assertThrows(IllegalStateException.class, () -> devices.apply("test-output-a", "power", .4));
+        assertThrows(IllegalStateException.class, () -> devices.apply("device-1", "power", .4));
         devices.start();
-        devices.apply("test-output-a", "power", .4);
+        devices.apply("device-1", "power", .4);
         devices.apply("test-output-b", "power", -.3);
         verify(motor).setPower(.4);
         verify(servo).setPower(-.3);
@@ -79,10 +79,10 @@ public class PlannedDevicesTest {
         devices.start();
         devices.apply("test-output-b", "power", -.3);
         clearInvocations(motor, servo);
-        assertThrows(IllegalArgumentException.class, () -> devices.apply("test-output-a", "power", 2));
+        assertThrows(IllegalArgumentException.class, () -> devices.apply("device-1", "power", 2));
         verify(motor).setPower(0);
         verify(servo).setPower(0);
-        assertThrows(IllegalStateException.class, () -> devices.apply("test-output-a", "power", 0));
+        assertThrows(IllegalStateException.class, () -> devices.apply("device-1", "power", 0));
     }
 
     @Test public void sdkStopSignalWinsWhenMultipleControllersFailToStop() {

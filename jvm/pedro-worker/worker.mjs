@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const workerDirectory = fileURLToPath(new URL('.', import.meta.url));
@@ -115,7 +115,14 @@ async function main(args) {
     const workerClasspath = await build();
     const temp = await mkdtemp(join(buildDirectory, 'parity-'));
     try {
-      const result = await run(javac, ['--release', '8', '-cp', workerClasspath, '-d', temp, routePath]);
+      // Current setups include a separate routine descriptor. Legacy geometry exports stand alone.
+      const siblingRoutine = join(dirname(routePath), 'PedroRoutine.java');
+      const sources = [routePath];
+      if (existsSync(siblingRoutine)) sources.push(siblingRoutine);
+      else if (/\bPedroRoutine\b/.test(await readFile(routePath, 'utf8'))) {
+        sources.push(fileURLToPath(new URL('../../packages/export-pedro/templates/PedroRoutine.java', import.meta.url)));
+      }
+      const result = await run(javac, ['--release', '8', '-cp', workerClasspath, '-d', temp, ...sources]);
       if (result !== 0) return result;
       return await run(java, ['-cp', [workerClasspath, temp].join(delimiter), mainClass, 'verify'], 'inherit');
     } finally {

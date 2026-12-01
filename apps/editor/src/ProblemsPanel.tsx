@@ -48,7 +48,7 @@ export function ProblemsPanel({ issues, open, onToggle, onFix }: {
             aria-label={`Go to ${issue.location}${issue.setting ? ` ${issue.setting}` : ''}`}>Go to</button>}
         </li>)}</ul>
       </div>)}
-      <p className="problems-legend muted"><SeverityIcon severity="error" /> Errors must be fixed before Export Java. <SeverityIcon severity="warning" /> Warnings are reminders; export still works.</p>
+      <p className="problems-legend muted"><SeverityIcon severity="error" /> Fix errors before exporting. <SeverityIcon severity="warning" /> Warnings allow export.</p>
     </div>}
   </section>
 }

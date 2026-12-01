@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { calibrationBasis, pedroExampleProject, pedroRuntimeSettings, type Project } from '../project/index.ts';
-import { exportPedroBundle } from './index.ts';
+import { exportPedroBundle, exportPedroProgram } from './index.ts';
 
 const javaPath='TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/';
 test('Pedro export requires independent calibration and includes reviewable geometry warnings', async()=>{
@@ -65,4 +65,24 @@ test('each project exports its own mounting, arming, source tuning and autonomou
   assert.ok(bundle[javaPath + 'PlannerSensorCheck.java']);
   assert.match(bundle['INTEGRATION.md'], /no enabled mechanism devices/);
   assert.ok(bundle['INTEGRATION.md'].includes('files/test-rig-7-tuning/foresight-v1.properties'));
+});
+
+test('a setup with global speed exposes the full runner API for later per-move exports', async () => {
+  const project = pedroExampleProject();
+  project.routine = {start: {x: 1, y: 2, heading: 0}, steps: [{type: 'line', x: 20, y: 2}]};
+  const setup = await exportPedroBundle(project);
+  assert.ok(setup[javaPath + 'PedroRoutine.java']);
+  assert.match(setup[javaPath + 'PlannedPedroRoute.java'], /static Path withSpeed\(Path path,/);
+  assert.match(setup[javaPath + 'PlannedPedroAuto.java'], /paths = routine.paths.apply\(robot.routeSpeedConstraint\(\)\)/);
+  for (const name of ['Path', 'Pose', 'Line', 'Vector2D', 'AtomicPath', 'CompoundPath', 'BezierCurve', 'Autonomous']) {
+    const { filename, source } = exportPedroProgram(project, name);
+    assert.equal(filename, name + '.java');
+    assert.ok(source.includes(name + '::paths'));
+    assert.ok(source.includes('super(createRoutine());'));
+    assert.ok(!source.includes('super();'));
+    assert.ok(!source.includes('PlannedPedroRoute::paths'));
+    assert.ok(!new RegExp('^import [^;]+\\.' + name + ';$', 'm').test(source));
+    assert.ok(source.includes('PlannedPedroRoute.withSpeed;'));
+    assert.ok(source.includes('velocityLimit, ' + project.limits.maxWheelVel + '.0)'));
+  }
 });

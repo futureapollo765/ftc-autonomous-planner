@@ -3,6 +3,7 @@ import { exportPedroBundleWithAssets } from '../export-pedro/core.ts';
 import { exportRoadRunnerBundleWithAssets } from '../export-roadrunner/core.ts';
 import pedroPins from '../../fixtures/pedro/pin.json';
 import roadRunnerPins from '../../fixtures/ftc/pin.json';
+import PedroRoutine from '../export-pedro/templates/PedroRoutine.java?raw';
 import PlannedPedroAuto from '../export-pedro/templates/PlannedPedroAuto.java?raw';
 import PlannedPedroConfig from '../export-pedro/templates/PlannedPedroConfig.java?raw';
 import PlannerPedroRobot from '../export-pedro/templates/PlannerPedroRobot.java?raw';
@@ -20,7 +21,7 @@ import drive from '../export-roadrunner/templates/PlannerMecanumDrive.java?raw';
 import trackingMath from '../export-roadrunner/templates/TrackingWheelMath.java?raw';
 
 const templates = {
-  PlannedPedroAuto, PlannedPedroConfig, PlannerPedroRobot, PlannerPedroLocalizer, PlannerDriveRamp, PlannerForesight,
+  PedroRoutine, PlannedPedroAuto, PlannedPedroConfig, PlannerPedroRobot, PlannerPedroLocalizer, PlannerDriveRamp, PlannerForesight,
   PlannerHeadingControl, PlannerHeadingSettling, PlannerHardwareLookup, ForesightHardwareFingerprint,
   ForesightCalibration, PlannerSensorCheck, PlannerControlTrace,
 };
