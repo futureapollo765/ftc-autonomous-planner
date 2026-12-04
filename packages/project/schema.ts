@@ -40,7 +40,7 @@ function byWheel<T extends z.ZodTypeAny>(schema: T) {
 const pod = point.extend({
   name: z.string(),
   // The REV motor channel exposes the passive encoder even if its power socket is empty.
-  encoderSource: z.object({ hub: z.string(), channel: finite.nullable() }).strict().optional(),
+  encoderSource: z.object({ hub: z.string(), channel: finite.nullable(), hardwareName: z.string().optional() }).strict().optional(),
   rollingDirection: finite,
   direction: sign,
   diameter: finite,
@@ -211,6 +211,15 @@ export type Step = ProjectStep
 export type Point = z.infer<typeof point>
 export type Pose = z.infer<typeof pose>
 export type TrackingPod = z.infer<typeof pod>
+/** Older projects use the pod name itself as the Robot Controller motor-channel name. */
+export function podHardwareName(pod: TrackingPod): string {
+  return pod.encoderSource?.hardwareName ?? pod.name
+}
+export function updatePodEncoderSource(pod: TrackingPod, patch: Partial<NonNullable<TrackingPod['encoderSource']>>): void {
+  const source = { hub: '', channel: null, ...pod.encoderSource, ...patch }
+  if (!source.hardwareName) delete source.hardwareName
+  pod.encoderSource = source.hub || source.channel !== null || source.hardwareName ? source : undefined
+}
 export type Direction = z.infer<typeof sign>
 export type RobotGeometry = Project['robot']['geometry']
 export type Calibration = Project['calibration']

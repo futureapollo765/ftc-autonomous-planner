@@ -34,6 +34,29 @@ test('device and group errors name the binding that changed, including signed me
   assert.deepEqual(pedroRouteCompatibility(project, createPedroSetupProfile(project)), []);
 });
 
+test('a shared pod binding affects only routes using that motor or a group containing it', () => {
+  const [, project] = createProgramFixtures();
+  const motor = project.robot.devices![0];
+  assert.ok(motor.kind === 'motor' && motor.mode === 'power');
+  motor.hub = 'Expansion Hub';
+  motor.port = 3;
+  const earlierSetup = createPedroSetupProfile(project);
+  const pod = project.robot.localization.pods[0];
+  pod.name = motor.hardwareName;
+  pod.encoderSource = {hub: 'Expansion Hub', channel: 3};
+  project.routine.steps.push({type:'device', deviceId:'test-pair', command:'power', value:1});
+
+  const updatedSetup = createPedroSetupProfile(project);
+  assert.equal(updatedSetup.targets.find(target => target.id === motor.id)!.binding['shared pod encoder'], 'Expansion Hub channel 3');
+  assert.deepEqual(pedroRouteCompatibility(project, updatedSetup), []);
+  const issues = pedroRouteCompatibility(project, earlierSetup);
+  assert.ok(issues.some(text => text.includes('marker “collect”') && text.includes('shared pod encoder')));
+  assert.ok(issues.some(text => text.includes('test-pair') && text.includes('member 1 shared pod encoder')));
+
+  project.routine.steps = [{type:'line', x:12, y:1}];
+  assert.deepEqual(pedroRouteCompatibility(project, earlierSetup), []);
+});
+
 test('check command modes, installed output bounds and servo stop availability', () => {
   const [, project] = createProgramFixtures();
   const profile = createPedroSetupProfile(project);

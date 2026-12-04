@@ -191,18 +191,17 @@ only after Start. Initialization failure does not move positional servos.
 
 ## Hardware ownership and odometry
 
-An enabled mechanism must have a unique hardware-map name, separate from the
-four drive motors, IMU, active odometry encoders and other enabled mechanisms.
-Runtime checks also reject different names that resolve to the same hardware
-object, before that alias can be configured as a mechanism. Disabled devices
-can retain unfinished names because they are not bound.
+Each powered output has one owner. A passive tracking encoder can plug into
+the encoder connector of a REV channel whose power socket runs a drive motor
+or a mechanism in **Power** mode. Configure the motor once on the Robot
+Controller. In the planner, give the mechanism and the pod's encoder source
+the same hardware-map name, hub and port. The pod can keep a descriptive label
+such as `parallel` and uses its own scale, offset and encoder direction.
 
-These rules leave tracking-wheel offset compensation intact. Device placement
-and settings do not alter the localization equations or the drive calibration
-basis. The existing option to connect a passive tracking encoder to a drive
-motor's encoder input remains supported; that is different from assigning a
-custom powered mechanism to an active odometry device. Physical changes in
-mass, balance or load can still require new drive measurements.
+Each pod requires a separate encoder input. A mechanism in **Velocity** mode
+uses its input to measure its own shaft speed. Two powered devices assigned to
+the same output, conflicting hardware names on one channel, or two pods on one
+encoder input produce a configuration error.
 
 ## Scope
 

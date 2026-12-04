@@ -84,6 +84,7 @@ public final class PlannedPedroConfig {
             }
             int count = POD_NAMES.length;
             names("POD_NAMES", POD_NAMES, count);
+            names("POD_SOURCE_NAMES", POD_SOURCE_NAMES, count);
             signs("POD_DIRECTIONS", POD_DIRECTIONS, count);
             if (POD_IN_PER_TICK == null || POD_IN_PER_TICK.length != count) {
                 throw new IllegalArgumentException("POD_IN_PER_TICK must match POD_NAMES");

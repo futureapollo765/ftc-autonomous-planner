@@ -53,7 +53,9 @@ The `tracking-wheels` localizer uses two or more wheels and the IMU. Legacy `two
 
 For a wheel at `(x, y)` relative to the pose origin with rolling angle `a`, the derived signed offset is `o = x sin(a) − y cos(a)`. Each wheel measures `d = cos(a) dx + sin(a) dy + o dHeading`. Both backends subtract `o dHeading` and solve the remaining equations for body translation, then integrate the body twist. Road Runner applies the same correction to wheel velocities using IMU yaw rate. Pedro derives velocity from the compensated displacement and heading change over the same sample interval. The project automatically recomputes cached `signedOffset` values when loading and saving, including older files with stale offsets.
 
-Hardware names refer to Robot Controller motor-port devices whose encoder connectors carry the passive wheel signals. A pod may share a drive motor's hardware name when its encoder is connected to that motor port. Pod devices are read for localization, and the drive configuration owns drive motor commands. Each pod needs a distinct encoder channel. Encoder direction uses the same SDK Forward count convention as the drive encoder adapter.
+Each tracking wheel has a label (`name`) and an optional Robot Controller motor-channel name (`encoderSource.hardwareName`). Older projects use the label for both. The localizer reads counts from the named channel using the pod's own direction, wheel diameter and encoder scale. Each pod needs its own encoder input.
+
+A REV channel can power a drive motor or an open-loop mechanism motor while its encoder connector reads a passive pod. For a mechanism, use the same hardware-map name, hub and port on the motor and the pod source. The mechanism owns the motor output. A velocity-controlled mechanism needs its encoder input for its own feedback.
 
 This generalizes the pinned quickstart's two-wheel rotational correction to arbitrary rolling orientations. [Pinned Road Runner two-wheel localizer](https://github.com/acmerobotics/road-runner-quickstart/blob/6e63a7792e9bb6958798bf46fc03d84765b50c51/TeamCode/src/main/java/org/firstinspires/ftc/teamcode/TwoDeadWheelLocalizer.java)
 
@@ -68,9 +70,8 @@ Optional `pedroCalibration` holds independent Foresight tuning, provenance and c
 The optional `robot.imu.mountingMode` selects cardinal mounting or an arbitrary
 SDK intrinsic ZYX rotation in degrees under `rotationDegrees.{z,y,x}`.
 `orientationConfirmed` records the physical check for the selected mount.
-Pods may record a separate `encoderSource` with hub identity and encoder channel.
-Enabled mechanisms bind by hardware-map name and can record their wiring hub
-and port. A passive encoder can occupy a channel whose motor power socket is empty.
+Pod wiring is stored under `encoderSource.hub` and `encoderSource.channel` (0–3).
+Enabled mechanisms record their wiring as `hub` and `port`.
 
 `pedroCalibration.forwardP` and `strafeP` are the primary gains.
 `forwardSecondaryP` and `strafeSecondaryP` cover absolute errors below 2.5 inches.

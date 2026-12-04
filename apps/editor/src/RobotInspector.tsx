@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState, type PointerEvent } from 'react'
 import {
-  acknowledgeCalibration, CALIBRATION_KEYS, calibrationStatus, HUB_FACINGS, WHEEL_ROLES,
+  acknowledgeCalibration, CALIBRATION_KEYS, calibrationStatus, updatePodEncoderSource, HUB_FACINGS, WHEEL_ROLES,
 } from '../../../packages/project/index.ts'
 import type { Point, Project, TrackingPod, WheelRole } from '../../../packages/project/index.ts'
 import {
@@ -634,17 +634,17 @@ export function RobotInspector({ project, pedroSetup, onChange, section, onSecti
         {!pod && <p className="empty-state">No odometry wheels yet. Add two or more with different rolling directions to use tracking-wheel localization.</p>}
         {pod && <>
           <div className="robot-fields" key={`pod-${podIndex}`}>
-            <TextInput label="Odometry hardware-map name" value={pod.name} path={`${podPath}.name`} mono wide
-              hint="Use the configured motor-channel name. A passive encoder can occupy an Unspecified Motor channel with an empty power socket."
+            <TextInput label="Odometry pod name" value={pod.name} path={`${podPath}.name`} wide
               onChange={name => updatePod(wheel => { wheel.name = name })} />
+            <TextInput label="Odometry hardware-map name" value={pod.encoderSource?.hardwareName ?? ''} path={`${podPath}.encoderSource.hardwareName`} mono wide
+              placeholder={pod.name} hint="Defaults to the pod name. For a shared encoder socket, enter the motor’s configured name, hub and port."
+              onChange={hardwareName => updatePod(wheel => updatePodEncoderSource(wheel, { hardwareName }))} />
             <TextInput label="Encoder source hub" value={pod.encoderSource?.hub ?? ''} path={`${podPath}.encoderSource.hub`}
-              placeholder="e.g. Expansion Hub 2" onChange={hub => updatePod(wheel => {
-                const channel = wheel.encoderSource?.channel ?? null
-                wheel.encoderSource = hub || channel !== null ? { hub, channel } : undefined
-              })}/>
+              placeholder="e.g. Expansion Hub 2"
+              onChange={hub => updatePod(wheel => updatePodEncoderSource(wheel, { hub }))}/>
             <NumberInput label="Passive encoder channel" value={pod.encoderSource?.channel ?? null} path={`${podPath}.encoderSource.channel`}
-              onChange={channel => updatePod(wheel => { wheel.encoderSource = { hub: wheel.encoderSource?.hub ?? '', channel } })}
-              onClear={() => updatePod(wheel => { wheel.encoderSource = wheel.encoderSource?.hub ? { hub: wheel.encoderSource.hub, channel: null } : undefined })}/>
+              onChange={channel => updatePod(wheel => updatePodEncoderSource(wheel, { channel }))}
+              onClear={() => updatePod(wheel => updatePodEncoderSource(wheel, { channel: null }))}/>
             {distanceField('Odometry offset x', pod.x - geometry.poseOrigin.x,
               value => updatePod(wheel => { wheel.x = geometry.poseOrigin.x + value }), `${podPath}.signedOffset`)}
             {distanceField('Odometry offset y', pod.y - geometry.poseOrigin.y,

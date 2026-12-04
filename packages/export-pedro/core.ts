@@ -1,4 +1,4 @@
-import { PEDRO_CALIBRATION_KEYS, WHEEL_ROLES, canonicalJson, configurationHash, pedroRuntimeSettings, projectHash, serializeProject, validateProject, type Project } from '../project/index.ts';
+import { PEDRO_CALIBRATION_KEYS, WHEEL_ROLES, podHardwareName, canonicalJson, configurationHash, pedroRuntimeSettings, projectHash, serializeProject, validateProject, type Project } from '../project/index.ts';
 import { trackingWheelModel } from '../geometry/index.ts';
 import { resolvedGeometryWarnings, resolvePedroProject, type ResolvedPedroMotion, type PedroMove } from '../planning/pedro.ts';
 import { deviceIntegrationGuide, deviceJavaFiles, hasEnabledDevices } from '../export-devices/index.ts';
@@ -265,6 +265,8 @@ function generateConfiguration(project: Project, template: string): string {
   const pods = tracking ? trackingWheelModel(project.robot.localization.pods, project.robot.geometry.poseOrigin) : [];
   add('boolean', 'USE_TRACKING_WHEELS', String(tracking));
   add('String[]', 'POD_NAMES', `new String[]{${pods.map(pod => JSON.stringify(pod.name)).join(', ')}}`);
+  const sourceNames = tracking ? project.robot.localization.pods.map(podHardwareName) : [];
+  add('String[]', 'POD_SOURCE_NAMES', `new String[]{${sourceNames.map(name => JSON.stringify(name)).join(', ')}}`);
   add('int[]', 'POD_DIRECTIONS', `new int[]{${pods.map(pod => pod.direction).join(', ')}}`);
   for (const [key, values] of Object.entries({
     POD_IN_PER_TICK: pods.map(pod => pod.inPerTick), POD_COS: pods.map(pod => pod.cos),
@@ -341,8 +343,9 @@ function integrationGuide(project: Project, pins: PedroExportAssets['pins'], war
   const runtime = pedroRuntimeSettings(project);
   const tracking = project.robot.localization.type !== 'drive-encoders';
   const podWiring = tracking ? project.robot.localization.pods.map(pod => {
-    const wiring = pod.encoderSource ? ` on ${pod.encoderSource.hub} encoder channel ${pod.encoderSource.channel}` : '';
-    return `- ${pod.name}${wiring}, ${pod.countsPerRevolution} decoded counts per ${pod.diameter}-inch wheel revolution.`;
+    const source = pod.encoderSource;
+    const wiring = source?.hub && source.channel !== null ? ` on ${source.hub} encoder channel ${source.channel}` : '';
+    return `- ${pod.name} (SDK: ${podHardwareName(pod)})${wiring}, ${pod.countsPerRevolution} decoded counts per ${pod.diameter}-inch wheel revolution.`;
   }).join('\n') : '';
   return `# Pedro ${pins.pedroCore} autonomous
 
@@ -362,7 +365,9 @@ implementation 'com.acmerobotics.dashboard:dashboard:${pins.ftcDashboard}'
 
 ## Hardware and first run
 
-Use the exact hardware-map names in PlannedPedroConfig and PlannedDevices. Map each direct REV pod by its encoder socket's motor-channel name as an Unspecified Motor in the Robot Controller configuration. A dedicated pod's motor power socket stays empty. The localizer reads the explicit pod scale. Hub and port fields are wiring notes.
+Use the exact hardware-map names in PlannedPedroConfig and PlannedDevices. For a dedicated REV tracking pod, configure its encoder channel as an Unspecified Motor and leave the power socket empty. If an open-loop mechanism uses the power socket, configure that channel once as the actual mechanism motor. In the planner set the pod’s encoder hardware-map name to the mechanism name and enter the matching hub and port for both. The localizer converts raw ticks using the pod's scale and direction. A velocity-controlled mechanism needs its own shaft encoder.
+
+In Dashboard, POD_NAMES labels the pods and POD_SOURCE_NAMES selects the SDK motor channels read at INIT. Older projects use the pod name as the source until a separate hardware-map name is entered. Export a new full setup after moving an encoder onto or off a mechanism’s motor channel so the Java mechanism bindings also match the wiring.
 
 ${tracking ? 'Active tracking encoders, in configuration order:\n\n' + podWiring : 'Active localization uses the four drive motor encoders and IMU.'}
 

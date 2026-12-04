@@ -155,7 +155,7 @@ final class PlannerPedroLocalizer implements Localizer {
         // Includes the explicit IMU mounting confirmation. No guessed heading fallback.
         PlannedPedroConfig.validate();
         boolean tracking = USE_TRACKING_WHEELS;
-        String[] names = (tracking ? POD_NAMES : MOTOR_NAMES).clone();
+        String[] names = (tracking ? POD_SOURCE_NAMES : MOTOR_NAMES).clone();
         int[] directions = (tracking ? POD_DIRECTIONS : ENCODER_DIRECTIONS).clone();
         double inchesPerTick = IN_PER_TICK;
         double[] scales = tracking ? POD_IN_PER_TICK.clone()

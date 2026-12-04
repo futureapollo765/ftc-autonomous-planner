@@ -4,7 +4,7 @@ import {
   countsPerWheelRevolution, HUB_AXIS, physicalDriveDimensions, STANDARD_ROLLERS, trackingWheelOffset, trackingWheelInPerTick, trackingWheelCondition, TRACKING_WHEEL_MIN_CONDITION,
 } from '../geometry/index.ts'
 import {
-  CALIBRATION_KEYS, DEFAULT_PEDRO_RUNTIME, KINEMATICS_KEYS, PEDRO_CALIBRATION_KEYS, projectSchema, WHEEL_ROLES,
+  CALIBRATION_KEYS, DEFAULT_PEDRO_RUNTIME, KINEMATICS_KEYS, PEDRO_CALIBRATION_KEYS, podHardwareName, projectSchema, WHEEL_ROLES,
 } from './schema.ts'
 import type { Calibration, PedroCalibration, Point, Project } from './schema.ts'
 import { moveTravelLength, moveSpeedLimit } from './timing.ts'
@@ -109,7 +109,14 @@ export function calibrationBasis(project: Project): string {
     const { name, direction, encoder } = drive.motors[role]
     return [role, { name, direction, encoder }]
   }))
-  const activeLocalization = localization.type === 'drive-encoders' ? { type: localization.type } : localization
+  // Preserve physical calibration when only the display name of an encoder changes.
+  const activeLocalization = localization.type === 'drive-encoders' ? { type: localization.type } : {
+    ...localization, pods: localization.pods.map(pod => ({
+      ...pod, name: podHardwareName(pod),
+      encoderSource: pod.encoderSource && (pod.encoderSource.hub || pod.encoderSource.channel !== null)
+        ? { hub: pod.encoderSource.hub, channel: pod.encoderSource.channel } : undefined,
+    })),
+  }
   // Keep the legacy cardinal basis stable. Arming, runtime policy and the
   // inactive orientation representation do not change the installed transform.
   const activeImu = imu.mountingMode === 'arbitrary'
@@ -175,7 +182,7 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
   }
 
   const knownEncoderScales: number[] = []
-  const wiring = new Set<string>()
+  const driveWiring = new Map<string, string>()
   for (const role of WHEEL_ROLES) {
     const wheel = geometry.wheels[role]
     const motor = drive.motors[role]
@@ -194,8 +201,8 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
     }
     if (motor.hub?.trim() && motor.port !== undefined) {
       const address = JSON.stringify([motor.hub.trim(), motor.port])
-      if (wiring.has(address)) add(`${motorPath}.port`, 'This hub and port are already listed in the wiring notes.', 'warning')
-      wiring.add(address)
+      if (driveWiring.has(address)) add(`${motorPath}.port`, 'This hub and port are already listed in the wiring notes.', 'warning')
+      driveWiring.set(address, motor.name)
     }
     const { countsPerMotorRev, motorRevolutionsPerWheelRevolution } = motor.encoder
     if (countsPerMotorRev !== null) positive(`${motorPath}.encoder.countsPerMotorRev`, countsPerMotorRev)
@@ -230,14 +237,20 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
       add('robot.localization.pods', 'Add at least two wheels with sufficiently different rolling directions. Parallel or nearly parallel wheels cannot determine both translation axes.')
     }
   }
-  const podNames = new Set<string>([imu.name])
+  const podNames = new Set<string>()
+  const sourceNames = new Set<string>([imu.name])
   const podChannels = new Set<string>()
   localization.pods.forEach((pod, i) => {
     const path = `robot.localization.pods.${i}`
-    if (!deviceName(pod.name)) add(`${path}.name`, 'Enter the tracking encoder hardware-map name.', podSeverity)
-    else if (podNames.has(pod.name)) add(`${path}.name`, 'Use a unique name for each tracking encoder, different from the IMU name.', podSeverity)
+    if (!deviceName(pod.name) || podNames.has(pod.name)) add(`${path}.name`, 'Give each tracking wheel a unique nonempty name.', podSeverity)
     podNames.add(pod.name)
-    if (pod.encoderSource) {
+    const sourceName = podHardwareName(pod)
+    const sourcePath = pod.encoderSource?.hardwareName !== undefined ? `${path}.encoderSource.hardwareName` : `${path}.name`
+    if (!deviceName(sourceName) || sourceNames.has(sourceName)) {
+      add(sourcePath, 'Use a distinct configured encoder-channel name for each pod, different from the IMU.', podSeverity)
+    }
+    sourceNames.add(sourceName)
+    if (pod.encoderSource && (pod.encoderSource.hub || pod.encoderSource.channel !== null || !pod.encoderSource.hardwareName)) {
       const { hub, channel } = pod.encoderSource
       if (!hub.trim()) add(`${path}.encoderSource.hub`, 'Enter the hub identity for this encoder channel.', podSeverity)
       if (channel === null || !Number.isInteger(channel) || channel < 0 || channel > 3) {
@@ -246,6 +259,18 @@ export function validateProject(input: unknown, purpose: ValidationPurpose = 'pr
         const address = JSON.stringify([hub.trim(), channel])
         if (podChannels.has(address)) add(`${path}.encoderSource.channel`, 'Each tracking wheel needs an independent encoder channel.', podSeverity)
         podChannels.add(address)
+        const driveAtPort = driveWiring.get(address)
+        if (driveAtPort && driveAtPort !== sourceName) {
+          add(sourcePath, `The drive motor on this channel is configured as "${driveAtPort}". Use that name for its encoder or select another channel.`, podSeverity)
+        } else {
+          const driveSource = Object.values(drive.motors).find(motor => motor.name === sourceName)
+          if (driveSource?.hub?.trim() && driveSource.hub.trim() !== hub.trim()) {
+            add(`${path}.encoderSource.hub`, `The drive motor "${sourceName}" is wired to ${driveSource.hub}.`, podSeverity)
+          }
+          if (driveSource?.port !== undefined && driveSource.port !== channel) {
+            add(`${path}.encoderSource.channel`, `The drive motor "${sourceName}" is wired to port ${driveSource.port}.`, podSeverity)
+          }
+        }
       }
     }
     if (pod.diameter <= 0) add(`${path}.diameter`, 'Enter a wheel diameter greater than zero.', podSeverity)

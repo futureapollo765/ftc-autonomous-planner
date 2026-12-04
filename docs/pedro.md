@@ -181,8 +181,11 @@ supplies body velocity. Each encoder's configured polarity is applied once
 after removing the SDK motor's operational direction. The localizer reads encoder devices
 without resetting their counts or changing their mode, direction or power;
 drivetrain initialization still configures the four drive motors.
-Distinct tracking wheels must use distinct encoder devices; a wheel may share a
-drive motor's hardware-map name when connected to that encoder input.
+Each pod needs a distinct encoder input. A drive motor or a mechanism in Power mode
+can use the motor output on the same channel. For a shared mechanism, enter its
+hardware-map name, hub and port as the pod's encoder source. The pod keeps its own
+display name, direction and counts per wheel revolution. Install **Export full robot
+setup** when updating TeamCode's hardware bindings.
 
 The pose origin must still be at the center of the supported rectangular
 mecanum wheel layout. Pod offsets may be arbitrary relative to that origin;

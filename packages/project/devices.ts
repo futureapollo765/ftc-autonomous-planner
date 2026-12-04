@@ -1,4 +1,4 @@
-import { WHEEL_ROLES, type ActuatorGroup, type Device, type DeviceStep, type Project } from './schema.ts';
+import { podHardwareName, WHEEL_ROLES, type ActuatorGroup, type Device, type DeviceStep, type Project } from './schema.ts';
 import type { Issue } from './index.ts';
 
 export type DevicePreset = 'intake' | 'flywheel' | 'motor' | 'servo' | 'continuous-servo';
@@ -103,23 +103,29 @@ export function deviceCommandUnit(device: Device): string {
   return device.kind === 'servo' ? 'position 0–1' : device.kind === 'motor' && device.mode === 'velocity' ? 'RPM' : 'power −1–1';
 }
 
+/** An open-loop mechanism can power the motor socket while a passive pod uses its encoder pins. */
+export function sharedMotorPod(project: Project, device: Device) {
+  const hub = device.hub?.trim();
+  if (!device.enabled || device.kind !== 'motor' || device.mode !== 'power'
+    || project.robot.localization.type === 'drive-encoders' || !device.hardwareName.trim()
+    || !hub || device.port === undefined || !Number.isInteger(device.port)
+    || device.port < 0 || device.port > 3) return undefined;
+  return project.robot.localization.pods.find(pod => podHardwareName(pod) === device.hardwareName
+    && pod.encoderSource?.hub.trim() === hub && pod.encoderSource.channel === device.port);
+}
+
 /** Device validity is independent of drivetrain tuning and preserves disabled drafts. */
 export function validateDevices(project: Project): Issue[] {
   const issues: Issue[] = [];
   const add = (path:string, message:string, severity:Issue['severity']='error') => issues.push({path,message,severity});
   const devices = project.robot.devices ?? [];
   const ids = new Set<string>();
-  const names = new Set([...WHEEL_ROLES.map(role => project.robot.drive.motors[role].name), project.robot.imu.name,
-    ...(project.robot.localization.type !== 'drive-encoders' ? project.robot.localization.pods.map(pod => pod.name) : [])]);
+  const names = new Set([...WHEEL_ROLES.map(role => project.robot.drive.motors[role].name), project.robot.imu.name]);
+  const activePods = project.robot.localization.type === 'drive-encoders' ? [] : project.robot.localization.pods;
   const portKey = (hub:string, kind:'motor'|'servo', port:number) => JSON.stringify([hub.trim(), kind, port]);
   const occupied = new Set<string>();
   for (const motor of Object.values(project.robot.drive.motors)) {
     if (motor.hub && motor.port !== undefined) occupied.add(portKey(motor.hub, 'motor', motor.port));
-  }
-  if (project.robot.localization.type !== 'drive-encoders') {
-    for (const { encoderSource } of project.robot.localization.pods) {
-      if (encoderSource?.hub && encoderSource.channel !== null) occupied.add(portKey(encoderSource.hub, 'motor', encoderSource.channel));
-    }
   }
   for (const [index, device] of devices.entries()) {
     const path = `robot.devices.${index}`;
@@ -128,13 +134,20 @@ export function validateDevices(project: Project): Issue[] {
     if (!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(device.id) || ids.has(device.id)) add(`${path}.id`, 'Use a unique stable device identifier.');
     ids.add(device.id);
     check('label', device.label.trim().length > 0, 'Enter a device label.');
+    const sharedPod = sharedMotorPod(project, device);
+    const hub = device.hub?.trim();
     const portKind = device.kind === 'motor' ? 'motor' : 'servo';
     const lastPort = portKind === 'motor' ? 3 : 5;
     if (device.port !== undefined) {
       check('port', Number.isInteger(device.port) && device.port >= 0 && device.port <= lastPort, `Enter a REV ${portKind} port from 0 to ${lastPort}.`);
-      if (device.hub?.trim() && device.enabled) {
-        const address = portKey(device.hub, portKind, device.port);
-        check('port', !occupied.has(address), 'This configured hub channel is already reserved for another active device.');
+      if (hub && device.enabled) {
+        const address = portKey(hub, portKind, device.port);
+        const podConflict = portKind === 'motor' && activePods.some(pod => pod !== sharedPod
+          && pod.encoderSource?.hub.trim() === hub && pod.encoderSource.channel === device.port);
+        check('port', !occupied.has(address), 'This hub output is already reserved for another motor or servo.');
+        check('port', !podConflict, device.kind === 'motor' && device.mode === 'velocity'
+          ? 'Velocity control needs the motor’s shaft encoder. Use a separate encoder channel for the tracking wheel.'
+          : 'A tracking wheel uses this encoder channel. To share it, use the same hardware-map name, hub and port for the pod and its open-loop motor.');
         occupied.add(address);
       }
     }
@@ -142,7 +155,9 @@ export function validateDevices(project: Project): Issue[] {
     if (device.enabled) {
       check('hardwareName', !!device.hardwareName && device.hardwareName === device.hardwareName.trim()
         && !/[\x00-\x1F\x7F]/u.test(device.hardwareName), 'Enter the exact Robot Controller hardware-map name.');
-      check('hardwareName', !names.has(device.hardwareName), 'This hardware name is already used by a drive motor, IMU, active odometry encoder, or another enabled device.');
+      const podConflict = activePods.some(pod => podHardwareName(pod) === device.hardwareName && pod !== sharedPod);
+      check('hardwareName', !names.has(device.hardwareName), 'This hardware-map name is already reserved for another output or the IMU.');
+      check('hardwareName', !podConflict, 'A tracking wheel uses this hardware-map name. To share it, select an open-loop motor and enter the matching hub and port on both bindings.');
       names.add(device.hardwareName);
     }
     if (device.kind === 'servo') {

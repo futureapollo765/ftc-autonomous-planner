@@ -1,5 +1,6 @@
 import { useContext } from 'react'
-import { WHEEL_ROLES, type Project, type WheelRole } from '../../../packages/project/index.ts'
+import { updatePodEncoderSource, WHEEL_ROLES, type Project, type WheelRole } from '../../../packages/project/index.ts'
+import { sharedMotorPod } from '../../../packages/project/devices.ts'
 import { FieldMessage, IssueContext, SeverityIcon, WHEEL_NAMES } from './issues.tsx'
 
 type Kind = 'Motor' | 'IMU' | 'Encoder' | 'Servo' | 'CR servo'
@@ -10,6 +11,7 @@ interface Row {
   label: string
   detail?: string
   name: string
+  fallbackName?: string
   path: string
   inactive?: boolean
   rename: (draft: Project, name: string) => void
@@ -49,18 +51,22 @@ export function HardwareMap({ project, onChange, onNotify, onOpenWheel, onOpenIm
       open: onOpenImu, openLabel: 'Open IMU mounting settings',
     },
     ...localization.pods.map((pod, index): Row => ({
-      key: `pod-${index}`, kind: 'Encoder', label: `Odometry O${index + 1}`, name: pod.name,
-      detail: [pod.encoderSource && `${pod.encoderSource.hub} · encoder ${pod.encoderSource.channel ?? '—'}`, !podsActive && 'Inactive'].filter(Boolean).join(' · '), inactive: !podsActive,
-      path: `robot.localization.pods.${index}.name`, rename: (draft, name) => { draft.robot.localization.pods[index].name = name },
+      key: `pod-${index}`, kind: 'Encoder', label: `Odometry O${index + 1} · ${pod.name}`, name: pod.encoderSource?.hardwareName ?? '', fallbackName: pod.name,
+      detail: [pod.encoderSource?.hub, pod.encoderSource?.channel != null && `encoder ${pod.encoderSource.channel}`, !podsActive && 'Inactive'].filter(Boolean).join(' · '), inactive: !podsActive,
+      path: `robot.localization.pods.${index}.${pod.encoderSource?.hardwareName !== undefined ? 'encoderSource.hardwareName' : 'name'}`,
+      rename: (draft, hardwareName) => updatePodEncoderSource(draft.robot.localization.pods[index], { hardwareName }),
       open: () => onOpenPod(index), openLabel: `Open odometry wheel ${index + 1} settings`,
     })),
-    ...devices.map((device, index): Row => ({
-      key: device.id, kind: device.kind === 'servo' ? 'Servo' : device.kind === 'continuous-servo' ? 'CR servo' : 'Motor',
-      label: `D${index + 1} · ${device.label || 'Unnamed'}`, name: device.hardwareName,
-      detail: [device.hub, device.port !== undefined && `port ${device.port}`, !device.enabled && 'Disabled'].filter(Boolean).join(' · '), inactive: !device.enabled,
-      path: `robot.devices.${index}.hardwareName`, rename: (draft, name) => { const item = draft.robot.devices?.[index]; if (item) item.hardwareName = name },
-      open: () => onOpenDevice(device.id), openLabel: `Open ${device.label || 'device'} settings`,
-    })),
+    ...devices.map((device, index): Row => {
+      const pod = sharedMotorPod(project, device)
+      return {
+        key: device.id, kind: device.kind === 'servo' ? 'Servo' : device.kind === 'continuous-servo' ? 'CR servo' : 'Motor',
+        label: `D${index + 1} · ${device.label || 'Unnamed'}`, name: device.hardwareName,
+        detail: [device.hub, device.port !== undefined && `port ${device.port}`, pod && `Encoder for ${pod.name}`, !device.enabled && 'Disabled'].filter(Boolean).join(' · '), inactive: !device.enabled,
+        path: `robot.devices.${index}.hardwareName`, rename: (draft, name) => { const item = draft.robot.devices?.[index]; if (item) item.hardwareName = name },
+        open: () => onOpenDevice(device.id), openLabel: `Open ${device.label || 'device'} settings`,
+      }
+    }),
   ]
   const rowIssues = (path: string) => issues.filter(issue => issue.path === path)
     .sort((x, y) => Number(x.severity !== 'error') - Number(y.severity !== 'error'))
@@ -70,7 +76,7 @@ export function HardwareMap({ project, onChange, onNotify, onOpenWheel, onOpenIm
     const width = Math.max(...rows.map(row => row.kind.length))
     const text = [
       `# Robot Controller configuration — ${project.name}`,
-      ...rows.filter(row => !row.inactive).map(row => `${row.kind.padEnd(width)}  ${row.name || '(unnamed)'}  # ${[row.label,row.detail].filter(Boolean).join(' · ')}`),
+      ...rows.filter(row => !row.inactive).map(row => `${row.kind.padEnd(width)}  ${row.name || row.fallbackName || '(unnamed)'}  # ${[row.label,row.detail].filter(Boolean).join(' · ')}`),
     ].join('\n')
     try {
       await navigator.clipboard.writeText(text)
@@ -102,7 +108,7 @@ export function HardwareMap({ project, onChange, onNotify, onOpenWheel, onOpenIm
             <span className="hw-label">{row.label}</span>
             {row.detail && <small>{row.detail}</small>}
           </div>
-          <input className="mono" value={row.name} placeholder="not set" spellCheck={false} autoComplete="off"
+          <input className="mono" value={row.name} placeholder={row.fallbackName || 'not set'} spellCheck={false} autoComplete="off"
             aria-label={`${row.label} hardware-map name`} aria-invalid={found[0]?.severity === 'error' ? true : undefined}
             onChange={event => { const name = event.currentTarget.value; onChange(draft => row.rename(draft, name)) }} />
           <button type="button" className="icon-button" aria-label={row.openLabel} title={row.openLabel} onClick={row.open}>›</button>

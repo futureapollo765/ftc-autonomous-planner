@@ -18,7 +18,7 @@ public class PlannedDevicesTest {
 
     @Before public void buildTestMap() {
         for (String name : PlannedPedroConfig.MOTOR_NAMES) hardware.put(name, mock(DcMotorEx.class));
-        for (String name : PlannedPedroConfig.POD_NAMES) hardware.put(name, mock(DcMotorEx.class));
+        for (String name : PlannedPedroConfig.POD_SOURCE_NAMES) hardware.put(name, mock(DcMotorEx.class));
         hardware.put(PlannedPedroConfig.IMU_NAME, mock(IMU.class));
         hardware.put("testMotor", motor);
         hardware.put("testServo", servo);
@@ -61,7 +61,7 @@ public class PlannedDevicesTest {
     }
 
     @Test public void activeSensorAliasIsRejectedBeforeAnyWrite() {
-        DcMotorEx sensor = (DcMotorEx) hardware.get(PlannedPedroConfig.POD_NAMES[0]);
+        DcMotorEx sensor = (DcMotorEx) hardware.get(PlannedPedroConfig.POD_SOURCE_NAMES[0]);
         hardware.put("testMotor", sensor);
         assertThrows(IllegalArgumentException.class, this::open);
         verifyNoInteractions(sensor);

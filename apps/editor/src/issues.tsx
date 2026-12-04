@@ -97,7 +97,7 @@ export function describeIssue(issue: Issue, project: Project): DescribedIssue {
       const index = Number(b)
       const field = rest.at(-1) ?? ''
       const location = `Odometry wheel O${index + 1}`
-      if (field === 'name') return { ...base, area: 'Hardware', location, setting: 'Hardware name', target: target({ tab: 'robot', section: 'hardware', pod: index }) }
+      if (field === 'name') return { ...base, area: 'Localization', location, setting: 'Pod name', target: target({ tab: 'robot', section: 'localization', pod: index }) }
       return { ...base, area: 'Localization', location, setting: field ? humanize(field) : undefined, target: target({ tab: 'robot', section: 'localization', pod: index }) }
     }
     return { ...base, area: 'Localization', location: 'Odometry wheels', target: target({ tab: 'robot', section: 'localization' }) }

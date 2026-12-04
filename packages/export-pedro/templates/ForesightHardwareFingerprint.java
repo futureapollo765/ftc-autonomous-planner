@@ -25,7 +25,7 @@ public final class ForesightHardwareFingerprint {
             boolean tracking = USE_TRACKING_WHEELS;
             out.writeBoolean(tracking);
             if (tracking) {
-                strings(out, POD_NAMES.clone());
+                strings(out, POD_SOURCE_NAMES.clone());
                 ints(out, POD_DIRECTIONS.clone());
                 doubles(out, POD_IN_PER_TICK.clone());
                 doubles(out, POD_COS.clone());

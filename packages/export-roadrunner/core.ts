@@ -4,6 +4,7 @@ import {
   canonicalJson,
   configurationHash,
   projectHash,
+  podHardwareName,
   serializeProject,
   validateProject,
   type Project,
@@ -150,7 +151,8 @@ function generateConfiguration(
   const tracking = project.robot.localization.type !== "drive-encoders";
   const pods = tracking ? trackingWheelModel(project.robot.localization.pods, project.robot.geometry.poseOrigin) : [];
   add("boolean", "USE_TRACKING_WHEELS", String(tracking));
-  add("String[]", "POD_NAMES", `new String[]{${pods.map(pod => JSON.stringify(pod.name)).join(", ")}}`);
+  const sourceNames = tracking ? project.robot.localization.pods.map(podHardwareName) : [];
+  add("String[]", "POD_NAMES", `new String[]{${sourceNames.map(name => JSON.stringify(name)).join(", ")}}`);
   add("int[]", "POD_DIRECTIONS", `new int[]{${pods.map(pod => String(pod.direction)).join(", ")}}`);
   const arrays = {
     POD_IN_PER_TICK: pods.map(pod => pod.inPerTick),
@@ -227,7 +229,7 @@ export function exportRoadRunnerBundleWithAssets(
     .replace('drive.captureLocalizationBaseline();', 'devices.start();\n            drive.captureLocalizationBaseline();') : opMode;
   const localizationGuide = project.robot.localization.type === "drive-encoders"
     ? "The localizer uses all four drive encoders and the universal IMU."
-    : "The localizer uses the configured tracking-wheel encoders and universal IMU. Each pod's rolling direction and signed offset are derived from its position relative to the pose origin. The runtime subtracts rotational wheel travel before solving translation, for both position increments and velocity. Bind each pod to the DcMotorEx hardware-map device for its encoder port. Each pod must use its own encoder channel. A passive encoder may use a drive motor port encoder connector; bind that existing motor hardware-map name in this case. The localizer reads those devices without setting motor mode, direction, or power. Counts per revolution means decoded counts per tracking wheel revolution, including any gearing. Measure effective diameter and encoder signs on the robot.";
+    : "The localizer uses the configured tracking-wheel encoders and universal IMU. Each pod's rolling direction and signed offset are derived from its position relative to the pose origin. The runtime subtracts rotational wheel travel before solving translation, for both position increments and velocity. Bind each pod to the DcMotorEx hardware-map device for its encoder port. Each pod must use its own encoder channel. A passive pod may use the encoder connector of a drive motor or an open-loop mechanism motor. Use the existing motor's SDK hardware name for the pod source. The localizer reads those devices without setting motor mode, direction, or power. Counts per revolution means decoded counts per tracking wheel revolution, including any gearing. Measure effective diameter and encoder signs on the robot.";
   return {
     ...deviceJavaFiles(project),
     [`${javaDirectory}TrackingWheelMath.java`]: trackingMath,

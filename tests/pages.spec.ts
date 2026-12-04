@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
-import { exampleProject, parseProject, pedroExampleProject, serializeProject } from '../packages/project/index.ts';
+import { calibrationBasis, exampleProject, parseProject, pedroExampleProject, serializeProject } from '../packages/project/index.ts';
 import { createDevice } from '../packages/project/devices.ts';
 import { exportBundle } from '../packages/export/index.ts';
 import { createProgramFixtures } from '../fixtures/pedro/project.ts';
@@ -11,6 +11,45 @@ async function download(page: Page, button: string) {
   await page.getByRole('button', { name: button, exact: true }).click();
   return readFile(await (await pending).path());
 }
+
+test('two motor outputs can share their encoder inputs with tracking pods', async ({page}) => {
+  const [project] = createProgramFixtures();
+  project.name = 'Shared Encoder Test';
+  project.robot.actuatorGroups = [];
+  project.robot.devices = [];
+  for (const [index, pod] of project.robot.localization.pods.entries()) {
+    const motor = createDevice(project, 'motor');
+    const hardwareName = 'output' + (index + 1);
+    project.robot.devices.push({...motor, label:hardwareName, hardwareName, enabled:true, hub:'Hub A', port:index});
+    pod.encoderSource = {hardwareName, hub:'Hub A', channel:index};
+  }
+  project.pedroCalibration!.basis = calibrationBasis(project);
+  await page.goto('./');
+  await page.getByLabel('Load project file').setInputFiles({
+    name:'shared-encoders.ftcplan.json', mimeType:'application/json', buffer:Buffer.from(serializeProject(project)),
+  });
+  await expect(page.getByLabel('Program title')).toHaveValue(project.name);
+  await expect(page.getByRole('region', {name:'Problems'})).toContainText('Ready to export');
+  await page.getByRole('button', {name:'Robot inspector', exact:true}).click();
+  for (const pod of project.robot.localization.pods) {
+    await expect(page.locator('.hardware-map')).toContainText('Encoder for ' + pod.name);
+  }
+  const setupButton = page.getByRole('button', {name:'Export full robot setup', exact:true});
+  const javaButton = page.getByRole('button', {name:'Export Pedro route (.java)', exact:true});
+  await page.getByRole('button', {name:'Open output2 settings', exact:true}).click();
+  await page.getByLabel('Device motor port').fill('0');
+  await expect(page.getByLabel('Device motor port')).toHaveAttribute('aria-invalid','true');
+  await expect(setupButton).toBeDisabled();
+  await expect(javaButton).toBeDisabled();
+  await page.getByLabel('Device motor port').fill('1');
+  await expect(javaButton).toBeEnabled();
+  expect((await download(page, 'Export Pedro route (.java)')).toString()).toContain('class SharedEncoderTest extends PlannedPedroAuto');
+  const zip = unzipSync(await download(page, 'Export full robot setup'));
+  const restored = parseProject(strFromU8(zip['project.ftcplan.json']));
+  expect(restored.robot.localization.pods).toEqual(project.robot.localization.pods);
+  const configPath = Object.keys(zip).find(name => name.endsWith('/PlannedPedroConfig.java'))!;
+  expect(strFromU8(zip[configPath])).toContain('POD_SOURCE_NAMES = new String[]{"output1", "output2"}');
+});
 const key = 'ftc-autonomous-planner:draft:v1:/ftc-autonomous-planner/';
 
 test('Pages runs from static assets, restores drafts and saves portable files without API calls', async ({ page }, info) => {

@@ -17,7 +17,7 @@ function trackingProject(): Project {
   project.robot.localization = {
     type: 'tracking-wheels',
     pods: [
-      { name: 'frontLeft', x: 3, y: 5, rollingDirection: 0.4, direction: -1, diameter: 2, countsPerRevolution: 8192, signedOffset: 999 },
+      { name: 'forwardPod', encoderSource: {hardwareName:'frontLeft', hub:'', channel:null}, x: 3, y: 5, rollingDirection: 0.4, direction: -1, diameter: 2, countsPerRevolution: 8192, signedOffset: 999 },
       { name: 'odo2', x: -4, y: 1, rollingDirection: 1.9, direction: 1, diameter: 1.5, countsPerRevolution: 4096, signedOffset: 999 },
       { name: 'odo3', x: 6, y: -3, rollingDirection: -0.6, direction: -1, diameter: 2.1, countsPerRevolution: 2048, signedOffset: 999 },
     ],
@@ -46,6 +46,7 @@ test('generated tracking-wheel math compensates offsets, arbitrary angles and un
   const bundle = await exportBundle(project);
   const config = bundle[packagePath + 'PlannedRobotConfig.java'];
   assert.match(config, /USE_TRACKING_WHEELS = true/);
+  assert.match(config, /POD_NAMES = new String\[\]\{"frontLeft", "odo2", "odo3"\}/);
   assert.doesNotMatch(config, /999\.0/);
   const temporary = await mkdtemp(join(tmpdir(), 'ftc-pod-parity-'));
   try {

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
-import { pedroExampleProject, type Project } from '../project/index.ts';
+import { pedroExampleProject, podHardwareName, type Project } from '../project/index.ts';
 import { deviceJavaFiles } from './index.ts';
 import { exportPedroBundle } from '../export-pedro/index.ts';
 import { exportBundle as exportRoadRunnerBundle } from '../export-roadrunner/index.ts';
@@ -45,7 +45,7 @@ const doubles: Record<string,string> = {
   'com/qualcomm/robotcore/hardware/HardwareMap.java': `package com.qualcomm.robotcore.hardware; public class HardwareMap { public final java.util.Map<String,Object> devices=new java.util.HashMap<>(); public <T> T get(Class<T> type,String name){Object result=devices.get(name);if(result==null)throw new IllegalArgumentException("Missing "+name);return type.cast(result);} }`,
 };
 
-const harness = `package org.firstinspires.ftc.teamcode.ftcplan;
+const harness = (activePodNames: string) => `package org.firstinspires.ftc.teamcode.ftcplan;
 import com.qualcomm.robotcore.hardware.*;
 public class DevicesHarness {
  static class Motor implements DcMotorEx {
@@ -115,7 +115,22 @@ public class DevicesHarness {
   HardwareMap broken=map();broken.devices.remove("feederServo");rejected(()->new PlannedDevices(broken));near(motor(broken,"intakeMotor").power,0);near(motor(broken,"flywheelMotor").velocity,0);yes(servo(broken,"clawServo").writes==0);
   HardwareMap alias=map();Motor protectedMotor=motor(alias,"frontLeft");alias.devices.put("intakeMotor",protectedMotor);rejected(()->new PlannedDevices(alias));near(protectedMotor.power,.33);yes(protectedMotor.directionWrites==0);yes(protectedMotor.powerWrites==0);
   HardwareMap duplicate=map();duplicate.devices.put("flywheelMotor",motor(duplicate,"intakeMotor"));rejected(()->new PlannedDevices(duplicate));yes(motor(duplicate,"intakeMotor").directionWrites==1);near(motor(duplicate,"intakeMotor").power,0);
-  if(args.length>0){HardwareMap podAlias=map();Motor protectedPod=motor(podAlias,"parallel");podAlias.devices.put("intakeMotor",protectedPod);rejected(()->new PlannedDevices(podAlias));near(protectedPod.power,.33);yes(protectedPod.directionWrites==0);}
+  if(args.length>0){
+   HardwareMap podAlias=map();Motor protectedPod=motor(podAlias,"perpendicular");podAlias.devices.put("intakeMotor",protectedPod);
+   rejected(()->new PlannedDevices(podAlias));near(protectedPod.power,.33);yes(protectedPod.directionWrites==0);yes(protectedPod.powerWrites==0);
+  }
+  if(args.length>0 && args[0].equals("shared")){
+   HardwareMap wired=map();Motor shared=motor(wired,"intakeMotor");
+   PlannedDevices active=new PlannedDevices(wired);active.start();active.apply("intake","power",.3);near(shared.power,.3);
+   yes(shared.mode==DcMotor.RunMode.RUN_WITHOUT_ENCODER);near(shared.velocity,450);
+   rejected(()->active.apply("intake","velocity",20));near(shared.power,0);near(shared.velocity,450);
+   yes(motor(wired,"perpendicular").powerWrites==0);
+   // A changed hardware configuration cannot silently let a velocity-controlled
+   // mechanism use the same encoder. Check the live name before any output write.
+   ${activePodNames}[1]="flywheelMotor";
+   HardwareMap remapped=map();Motor feedback=motor(remapped,"flywheelMotor");
+   rejected(()->new PlannedDevices(remapped));yes(feedback.powerWrites==0);yes(feedback.directionWrites==0);
+  }
   System.out.println("mechanism lifecycle passed");
  }
 }
@@ -125,23 +140,36 @@ test('generated mechanism runtime enforces lifecycle, limits, units, aliases and
   const temp = await mkdtemp(join(tmpdir(),'ftc-device-test-'));
   const java = (name:string) => process.env.JAVA_HOME ? join(process.env.JAVA_HOME,'bin',name) : name;
   try {
-    for(const tracking of [false,true]) {
-      const project=deviceTestProject();
-      if(tracking)project.robot.localization.type='tracking-wheels';
-      const directory=join(temp,tracking?'tracking':'drive');await mkdir(directory,{recursive:true});
+    for(const [backend, wiring] of [['pedro','drive'], ['pedro','dedicated'], ['pedro','shared'], ['rr','shared']]) {
+      const tracking = wiring !== 'drive';
+      const project = deviceTestProject();
+      const pedro = backend === 'pedro';
+      project.exportTarget = pedro ? 'pedro-3.0' : 'roadrunner-1.0';
+      if(tracking)project.robot.localization.type = 'tracking-wheels';
+      if(wiring === 'shared') {
+        const intake = project.robot.devices!.find(device => device.id === 'intake')!;
+        Object.assign(intake, {hub:'Expansion Hub', port:3});
+        const pod = project.robot.localization.pods[0];
+        pod.name = 'parallel';
+        pod.encoderSource = {hardwareName:intake.hardwareName, hub:'Expansion Hub', channel:3};
+      }
+      const directory=join(temp,backend,wiring);await mkdir(directory,{recursive:true});
+      const configName = pedro ? 'PlannedPedroConfig' : 'PlannedRobotConfig';
+      const podNames = pedro ? 'POD_SOURCE_NAMES' : 'POD_NAMES';
       const config = `package org.firstinspires.ftc.teamcode.ftcplan;
-        public class PlannedPedroConfig {
+        public class ${configName} {
           public static String[] MOTOR_NAMES={"frontLeft","frontRight","backLeft","backRight"};
+          public static String FRONT_LEFT_NAME="frontLeft", FRONT_RIGHT_NAME="frontRight", BACK_LEFT_NAME="backLeft", BACK_RIGHT_NAME="backRight";
           public static String IMU_NAME="imu";
-          public static String[] POD_NAMES={"parallel","perpendicular"};
+          public static String[] ${podNames}={${project.robot.localization.pods.map(pod => JSON.stringify(podHardwareName(pod))).join(',')}};
           public static boolean USE_TRACKING_WHEELS=${tracking};
         }`;
       const sources:string[]=[];
-      for(const [file,source] of Object.entries({...doubles,'PlannedPedroConfig.java':config,'DevicesHarness.java':harness,'PlannedDevices.java':Object.values(deviceJavaFiles(project))[0]})) {
+      for(const [file,source] of Object.entries({...doubles,[configName+'.java']:config,'DevicesHarness.java':harness(configName+'.'+podNames),'PlannedDevices.java':Object.values(deviceJavaFiles(project))[0]})) {
         const path=join(directory,file);await mkdir(dirname(path),{recursive:true});await writeFile(path,source);sources.push(path);
       }
       execFileSync(java('javac'),['--release','8','-d',directory,...sources],{stdio:'pipe'});
-      const output=execFileSync(java('java'),['-cp',directory,'org.firstinspires.ftc.teamcode.ftcplan.DevicesHarness',...(tracking?['tracking']:[])],{encoding:'utf8'});
+      const output=execFileSync(java('java'),['-cp',directory,'org.firstinspires.ftc.teamcode.ftcplan.DevicesHarness',...(tracking?[wiring]:[])],{encoding:'utf8'});
       assert.match(output,/mechanism lifecycle passed/);
     }
   } finally {await rm(temp,{recursive:true,force:true});}

@@ -51,7 +51,10 @@ public class ForesightHardwareFingerprintTest {
     }
 
     @Test public void eachActivePodPropertyInvalidatesProfileIncludingInPlaceArrayEdits() {
-        changes(() -> PlannedPedroConfig.POD_NAMES[0] = "fixture-pod-renamed");
+        String original = fingerprint();
+        PlannedPedroConfig.POD_NAMES[0] = "fixture-pod-renamed";
+        assertEquals(original, fingerprint());
+        changes(() -> PlannedPedroConfig.POD_SOURCE_NAMES[0] = "fixture-source-renamed");
         changes(() -> PlannedPedroConfig.POD_DIRECTIONS[1] *= -1);
         changes(() -> PlannedPedroConfig.POD_IN_PER_TICK[0] *= 1.01);
         changes(() -> {

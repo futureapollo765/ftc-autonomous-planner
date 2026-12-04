@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { canonicalJson, type Device, type DeviceStep, type Point, type Project } from '../project/index.ts';
-import { defaultDeviceCommand, groupOutputs } from '../project/devices.ts';
+import { defaultDeviceCommand, groupOutputs, sharedMotorPod } from '../project/devices.ts';
 import { moveSpeedLimit, moveTravelLength } from '../project/timing.ts';
 import { pedroJoins } from '../geometry/curves.ts';
 
@@ -18,8 +18,8 @@ const profileSchema = z.object({
 export type PedroSetupProfile = z.infer<typeof profileSchema>;
 type Target = z.infer<typeof targetSchema>;
 
-function deviceTarget(device: Device): Target {
-  // Only runtime bindings belong here. Labels, inspector coordinates and port notes can change freely.
+function deviceTarget(project: Project, device: Device): Target {
+  // Ordinary wiring notes are informational. Shared channels also affect output ownership.
   const binding: Target['binding'] = {
     'device type': device.kind, 'hardware name': device.hardwareName,
     direction: device.direction === 1 ? 'forward' : 'reverse',
@@ -34,6 +34,8 @@ function deviceTarget(device: Device): Target {
     min = -max;
     if (device.kind === 'motor') {
       binding['zero-power behavior'] = device.zeroPowerBehavior;
+      const source = sharedMotorPod(project, device)?.encoderSource;
+      if (source) binding['shared pod encoder'] = `${source.hub.trim()} channel ${source.channel}`;
       if (device.mode === 'velocity') {
         binding['encoder counts per revolution'] = String(device.countsPerRevolution);
         binding['velocity PIDF'] = device.velocityPidf ? canonicalJson(device.velocityPidf) : 'controller default';
@@ -48,7 +50,7 @@ function deviceTarget(device: Device): Target {
 }
 
 export function createPedroSetupProfile(project: Project): PedroSetupProfile {
-  const targets = (project.robot.devices ?? []).filter(device => device.enabled).map(deviceTarget);
+  const targets = (project.robot.devices ?? []).filter(device => device.enabled).map(device => deviceTarget(project, device));
   const byId = new Map(targets.map(target => [target.id, target]));
   for (const group of project.robot.actuatorGroups ?? []) {
     const outputs = groupOutputs(project, group);

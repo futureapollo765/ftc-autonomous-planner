@@ -40,7 +40,7 @@ public class SavedProfileRuntimeTest {
         Context context = mock(Context.class);
         when(context.getFilesDir()).thenReturn(temporary.getRoot());
         hardware = mock(HardwareMap.class, withSettings().useConstructor(context, null));
-        for (String[] names : new String[][] {PlannedPedroConfig.MOTOR_NAMES, PlannedPedroConfig.POD_NAMES}) {
+        for (String[] names : new String[][] {PlannedPedroConfig.MOTOR_NAMES, PlannedPedroConfig.POD_SOURCE_NAMES}) {
             for (String name : names) {
                 DcMotorEx motor = mock(DcMotorEx.class);
                 when(motor.getDirection()).thenReturn(DcMotorSimple.Direction.FORWARD);

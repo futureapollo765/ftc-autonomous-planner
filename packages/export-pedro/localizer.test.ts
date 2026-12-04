@@ -42,11 +42,11 @@ public class LocalizerHarness {
   IMU_ORIENTATION_CONFIRMED=true;
   HardwareMap map=new HardwareMap(); Imu imu=new Imu(); map.devices.put(IMU_NAME,imu);
   for(String name:MOTOR_NAMES)map.devices.put(name,new Motor());
-  for(String name:POD_NAMES)if(!map.devices.containsKey(name))map.devices.put(name,new Motor());
+  for(String name:POD_SOURCE_NAMES)if(!map.devices.containsKey(name))map.devices.put(name,new Motor());
   Pose start=new Pose(10,-20,1.2);
   PlannerPedroLocalizer localizer=new PlannerPedroLocalizer(map,start);
   localizer.update(); near(localizer.state().pose().x(),10); near(localizer.state().pose().y(),-20);
-  String[] names=USE_TRACKING_WHEELS?POD_NAMES:MOTOR_NAMES;
+  String[] names=USE_TRACKING_WHEELS?POD_SOURCE_NAMES:MOTOR_NAMES;
   int[] signs=USE_TRACKING_WHEELS?POD_DIRECTIONS:ENCODER_DIRECTIONS;
   int[] ticks=USE_TRACKING_WHEELS?new int[]{700,200,100}:new int[]{50,550,450,150};
   for(int i=0;i<names.length;i++)((Motor)map.devices.get(names[i])).raw+=ticks[i]*signs[i];
@@ -86,7 +86,7 @@ test('generated Pedro localizer preserves arbitrary offset compensation, SDK sig
         for(const wheel of Object.values(project.robot.geometry.wheels)){wheel.x+=2;wheel.y-=3;}
         project.robot.localization.type='tracking-wheels';
         project.robot.localization.pods=[
-          {name:project.robot.drive.motors.frontLeft.name,x:7,y:-3,rollingDirection:Math.atan2(.8,.6),direction:-1,diameter:1/Math.PI,countsPerRevolution:100,signedOffset:999},
+          {name:'parallel',encoderSource:{hardwareName:project.robot.drive.motors.frontLeft.name,hub:'',channel:null},x:7,y:-3,rollingDirection:Math.atan2(.8,.6),direction:-1,diameter:1/Math.PI,countsPerRevolution:100,signedOffset:999},
           {name:'angleB',x:2,y:2,rollingDirection:Math.atan2(.6,-.8),direction:1,diameter:1/Math.PI,countsPerRevolution:100,signedOffset:999},
           {name:'third',x:-4,y:-3,rollingDirection:Math.PI/2,direction:-1,diameter:1/Math.PI,countsPerRevolution:100,signedOffset:999},
         ];

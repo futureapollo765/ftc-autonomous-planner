@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
-import { parseProject, projectHash } from '../packages/project/index.ts';
+import { parseProject, pedroExampleProject, projectHash, serializeProject } from '../packages/project/index.ts';
 
 async function download(page: Page, button: RegExp) {
   const event = page.waitForEvent('download');
@@ -64,11 +64,14 @@ test('default Pedro project edits smooth curves, plays, restores and exports rea
 
 test('Pedro uses manually configured arbitrary odometry offsets and independent tuning', async ({ page }, info) => {
   await page.goto('/');
+  await page.getByLabel('Load project file').setInputFiles({ name: 'odometry-test.ftcplan.json',
+    mimeType: 'application/json', buffer: Buffer.from(serializeProject(pedroExampleProject())) });
   await expect(page.getByText('Pedro path preview', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Robot inspector', exact: true }).click();
   await page.getByRole('tab', { name: /Localization/ }).click();
   // Existing example pods are inactive and unknown until their encoder scale is supplied.
   await page.getByRole('button', { name: 'Odometry wheel 1', exact: true }).click();
+  await page.getByLabel('Odometry pod name').fill('parallel');
   await page.getByLabel('Odometry hardware-map name').fill('frontLeft');
   await page.getByLabel('Odometry offset x (in)').fill('2');
   await page.getByLabel('Odometry offset y (in)').fill('4');
@@ -93,7 +96,8 @@ test('Pedro uses manually configured arbitrary odometry offsets and independent 
   const config = strFromU8(archive[prefix + 'PlannedPedroConfig.java']);
   expect(config).toContain('USE_TRACKING_WHEELS = true');
   expect(config).toContain('HEADING_P = 2.0');
-  expect(config).toContain('POD_NAMES = new String[]{"frontLeft",');
+  expect(config).toContain('POD_NAMES = new String[]{"parallel",');
+  expect(config).toContain('POD_SOURCE_NAMES = new String[]{"frontLeft",');
   expect(config).toContain('POD_DIRECTIONS = new int[]{-1, 1}');
   expect(strFromU8(archive[prefix + 'PlannerPedroLocalizer.java'])).toContain('trackingMath.solve(distances, rotation)');
   await expect(page.getByText('Pedro path preview', { exact: true })).toBeVisible();

@@ -204,7 +204,9 @@ and either drive encoders or two or more tracking wheels. Tracking-wheel
 positions and rolling orientations may vary; the orientations must span both
 translation axes. Each wheel has its own scale and direction. Offset
 compensation applies to both pose and body velocity in both exported backends.
-Hardware-map names bind devices; hub and port fields are wiring notes.
+Hardware-map names bind devices. To share a motor channel between a power-mode
+mechanism and a passive tracking encoder, enter the same hardware-map name, hub
+and port for both. [Hardware ownership and odometry](docs/devices.md#hardware-ownership-and-odometry)
 
 Pedro uses a custom implementation of its `Localizer` interface, preserving
 these settings instead of forcing arbitrary wheel layouts into a fixed two- or

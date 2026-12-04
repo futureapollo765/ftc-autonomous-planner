@@ -29,7 +29,7 @@ public final class PlannerHardwareLookup {
             if (trackingEncoder && DcMotorEx.class.equals(type)) {
                 message += " Tracking-wheel mode requires this encoder source as a DcMotorEx."
                         + " Configured DcMotorEx names: " + motorNames(map) + "."
-                        + " Set POD_NAMES to the actual configured encoder-source names;"
+                        + " Set POD_SOURCE_NAMES to the actual configured encoder-source names;"
                         + " planner labels do not create Robot Controller devices."
                         + " A direct REV encoder socket is read through its associated"
                         + " motor-channel configuration name. Verify its real wiring/name,"

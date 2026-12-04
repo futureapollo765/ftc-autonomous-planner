@@ -124,6 +124,26 @@ test('active passive encoder channels are unique and cannot be powered through a
   project.pedroCalibration!.basis = calibrationBasis(project);
   assert.deepEqual(errors(project), []);
 });
+test('a pod sharing a drive motor channel uses the same hardware name and wiring', () => {
+  const project = pedroExampleProject();
+  const {localization, drive} = project.robot;
+  localization.type = 'tracking-wheels';
+  for (const pod of localization.pods) pod.countsPerRevolution = 1024;
+  const host = drive.motors.frontLeft;
+  const source = {hardwareName:host.name, hub:host.hub!, channel:host.port!};
+  localization.pods[0].encoderSource = source;
+  project.pedroCalibration!.basis = calibrationBasis(project);
+  assert.deepEqual(errors(project), []);
+  source.hardwareName = 'anotherChannel';
+  assert.ok(errors(project).some(issue => issue.path === 'robot.localization.pods.0.encoderSource.hardwareName'));
+  source.hardwareName = host.name;
+  source.hub = 'Another Hub';
+  assert.ok(errors(project).some(issue => issue.path === 'robot.localization.pods.0.encoderSource.hub'));
+  delete host.hub;
+  delete host.port;
+  project.pedroCalibration!.basis = calibrationBasis(project);
+  assert.deepEqual(errors(project), [], 'Optional drive wiring notes are unnecessary for a binding by hardware name');
+});
 test('endpoint moves carry adjacent handles and smoothing aligns the outgoing tangent',()=>{
   const project=pedroExampleProject();
   moveRoutePoint(project,0,20,-38);

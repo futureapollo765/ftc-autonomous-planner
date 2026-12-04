@@ -28,7 +28,7 @@ public final class PlannerSensorCheck extends OpMode {
     private static final String TAG = "PlannerSensorCheck";
     private final Map<String, DcMotor> drive = new LinkedHashMap<>();
     private DcMotorEx[] encoders;
-    private String[] encoderNames;
+    private String[] encoderNames, encoderSources;
     private int[] polarities, baseline, sdkCounts, directionSigns;
     private double[] scales;
     private boolean tracking, confirmedAtInit;
@@ -68,6 +68,7 @@ public final class PlannerSensorCheck extends OpMode {
         encoderNames = names(tracking ? "POD_NAMES" : "MOTOR_NAMES",
                 tracking ? PlannedPedroConfig.POD_NAMES : PlannedPedroConfig.MOTOR_NAMES,
                 tracking ? -1 : 4);
+        encoderSources = tracking ? names("POD_SOURCE_NAMES", PlannedPedroConfig.POD_SOURCE_NAMES, encoderNames.length) : encoderNames;
         int[] configuredPolarities = tracking ? PlannedPedroConfig.POD_DIRECTIONS
                 : PlannedPedroConfig.ENCODER_DIRECTIONS;
         if (configuredPolarities == null) throw new IllegalArgumentException("Active encoder direction array is required");
@@ -91,7 +92,7 @@ public final class PlannerSensorCheck extends OpMode {
             if (!Double.isFinite(scales[i]) || scales[i] <= 0) {
                 throw new IllegalArgumentException("Encoder '" + encoderNames[i] + "' scale must be finite and positive");
             }
-            encoders[i] = required(DcMotorEx.class, encoderNames[i]);
+            encoders[i] = required(DcMotorEx.class, encoderSources[i]);
             for (int j = 0; j < i; j++) {
                 if (encoders[i] == encoders[j]) throw new IllegalArgumentException(
                         "Encoder alias: '" + encoderNames[i] + "' and '" + encoderNames[j] + "'");
@@ -232,7 +233,8 @@ public final class PlannerSensorCheck extends OpMode {
         telemetry.addData("Owned drive outputs", "ZERO on INIT/INIT_LOOP/START/LOOP/STOP");
         telemetry.addData("Localization snapshot", tracking ? "Tracking pods" : "Drive encoders");
         if (tracking && encoderNames != null) {
-            telemetry.addData("Tracking encoder channels", java.util.Arrays.toString(encoderNames));
+            telemetry.addData("Tracking pods", java.util.Arrays.toString(encoderNames));
+            telemetry.addData("Tracking encoder channels", java.util.Arrays.toString(encoderSources));
         }
         telemetry.addData("Mount snapshot", mount == null ? "Not captured" : mount.description());
         telemetry.addData("Confirmed at INIT / flag now", "%s / %s",

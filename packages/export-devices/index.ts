@@ -1,5 +1,5 @@
-import { WHEEL_ROLES, type Project } from '../project/index.ts';
-import { groupOutputs } from '../project/devices.ts';
+import type { Project } from '../project/index.ts';
+import { groupOutputs, sharedMotorPod } from '../project/devices.ts';
 
 const javaDirectory = 'TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/';
 function number(value: number): string {
@@ -11,7 +11,7 @@ export const hasEnabledDevices = (project: Project) => Boolean(project.robot.dev
 
 export const deviceIntegrationGuide = `## Mechanism devices
 
-Configure hardware-map names in the Robot Controller exactly as entered in the editor. Disabled devices are not bound or commanded. The generated PlannedDevices class configures only enabled devices, checks object identity against drive motors, the IMU and active tracking encoders, and rejects duplicate mechanism hardware aliases.
+Configure hardware-map names in the Robot Controller exactly as entered in the editor. The generated PlannedDevices class binds enabled mechanisms and protects drivetrain and sensor objects from accidental motor commands. A passive tracking pod may share a REV motor channel with an open-loop mechanism when both use the same SDK hardware name and the same explicit hub and port. Enter the channel once in the Robot Controller configuration. The pod reads that channel's encoder pins and the motor uses its power socket. Velocity-controlled mechanisms require their own motor encoder.
 
 An actuator group accepts one universal call such as \`devices.apply(groupId, "power", 1.0)\` or \`devices.apply(groupId, "stop", 0.0)\`. The project lists stable group IDs under robot.actuatorGroups. Group input ranges from −1 to +1. Power outputs and velocity motors multiply that input by their signed scale and configured maximum power or RPM. A positional servo interpolates between its two recorded positions. A zero input sends it to the midpoint. Group STOP uses its configured stop position or holds its previous target when that position is unset. An individual command can subsequently override that member. A failure during dispatch stops all owned outputs.
 
@@ -25,13 +25,11 @@ Stop, interruption, failure and normal completion attempt to zero all owned moto
 export function deviceJavaFiles(project: Project, includeEmpty = false): Record<string,string> {
   if (!includeEmpty && !hasEnabledDevices(project)) return {};
   const devices = (project.robot.devices ?? []).filter(device => device.enabled);
-  const reserved = [...WHEEL_ROLES.map(role => project.robot.drive.motors[role].name),
-    ...(project.robot.localization.type === 'drive-encoders' ? [] : project.robot.localization.pods.map(pod => pod.name))];
   const bindings = devices.map(device => {
     const common = `${JSON.stringify(device.id)}, ${JSON.stringify(device.hardwareName)}, ${device.direction}`;
     if (device.kind === 'motor') {
       const pidf = device.velocityPidf ? `new double[]{${[device.velocityPidf.p,device.velocityPidf.i,device.velocityPidf.d,device.velocityPidf.f].map(number).join(', ')}}` : 'null';
-      return `            bindMotor(map, ${common}, ${device.mode === 'velocity'}, ${number(device.maxPower)}, ${number(device.countsPerRevolution ?? 0)}, ${number(device.maxRpm ?? 0)}, DcMotor.ZeroPowerBehavior.${device.zeroPowerBehavior}, ${pidf});`;
+      return `            bindMotor(map, ${common}, ${device.mode === 'velocity'}, ${number(device.maxPower)}, ${number(device.countsPerRevolution ?? 0)}, ${number(device.maxRpm ?? 0)}, DcMotor.ZeroPowerBehavior.${device.zeroPowerBehavior}, ${pidf}, ${!!sharedMotorPod(project, device)});`;
     }
     if (device.kind === 'servo') return `            bindServo(map, ${common}, ${number(device.minPosition)}, ${number(device.maxPosition)}, ${device.stopPosition === null ? 'null' : number(device.stopPosition)});`;
     return `            bindContinuousServo(map, ${common}, ${number(device.maxPower)});`;
@@ -56,15 +54,15 @@ export function deviceJavaFiles(project: Project, includeEmpty = false): Record<
 ${groupCases.join('\n')}
             }` : '';
   const pedro = project.exportTarget === 'pedro-3.0';
-  const configImport = pedro ? 'import static org.firstinspires.ftc.teamcode.ftcplan.PlannedPedroConfig.*;\n' : '';
-  const reservations = pedro ? `            // Reserve only hardware actually used by the selected localizer.
-            for (String name : MOTOR_NAMES.clone()) claimed.add(required(map, DcMotorEx.class, name));
+  const configImport = `import static org.firstinspires.ftc.teamcode.ftcplan.${pedro ? 'PlannedPedroConfig' : 'PlannedRobotConfig'}.*;\n`;
+  const driveNames = pedro ? 'MOTOR_NAMES.clone()' : 'new String[]{FRONT_LEFT_NAME, BACK_LEFT_NAME, BACK_RIGHT_NAME, FRONT_RIGHT_NAME}';
+  const encoderNames = pedro ? 'POD_SOURCE_NAMES' : 'POD_NAMES';
+  const reservations = `            // Reserve the channels used by the active hardware configuration.
+            for (String name : ${driveNames}) claimed.add(required(map, DcMotorEx.class, name));
             if (USE_TRACKING_WHEELS) {
-                for (String name : POD_NAMES.clone()) claimed.add(required(map, DcMotorEx.class, name));
+                for (String name : ${encoderNames}.clone()) reservePod(map, name);
             }
-            claimed.add(required(map, IMU.class, IMU_NAME));` : `            for (String name : new String[]{${[...new Set(reserved)].map(name => JSON.stringify(name)).join(', ')}})
-                claimed.add(required(map, DcMotorEx.class, name));
-            claimed.add(required(map, IMU.class, ${JSON.stringify(project.robot.imu.name)}));`;
+            claimed.add(required(map, IMU.class, IMU_NAME));`;
   return {[`${javaDirectory}PlannedDevices.java`]: `package org.firstinspires.ftc.teamcode.ftcplan;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpModeManagerImpl;
@@ -95,6 +93,7 @@ public final class PlannedDevices implements AutoCloseable {
     }
     private final Map<String, Output> outputs = new LinkedHashMap<>();
     private final Set<Object> claimed = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+    private final Map<Object, String> trackingPods = new IdentityHashMap<>();
     private boolean started;
     private boolean closed;
 
@@ -114,6 +113,12 @@ ${bindings.join('\n')}
             closeAfterFailure(error);
             throw error;
         }
+    }
+
+    private void reservePod(DeviceLookup map, String name) {
+        DcMotorEx pod = required(map, DcMotorEx.class, name);
+        if (trackingPods.put(pod, name) != null)
+            throw new IllegalArgumentException("Tracking pods alias the same motor encoder: " + name);
     }
 
     private static <T> T required(DeviceLookup map, Class<T> type, String name) {
@@ -154,8 +159,14 @@ ${groups.some(group => group.members.some(member => 'position' in member)) ? `  
     }
 
 ` : ''}    private void claim(String id, Object device, Output output) {
+        claim(id, device, output, null);
+    }
+
+    private void claim(String id, Object device, Output output, String allowedPodName) {
         if (outputs.containsKey(id)) throw new IllegalArgumentException("Duplicate device id: " + id);
-        if (device == null || !claimed.add(device)) throw new IllegalArgumentException("Device aliases an existing motor, sensor or mechanism: " + id);
+        String podName = trackingPods.get(device);
+        if (device == null || (podName != null && !podName.equals(allowedPodName)) || !claimed.add(device))
+            throw new IllegalArgumentException("Device aliases an existing motor, sensor or mechanism: " + id);
         outputs.put(id, output);
     }
 
@@ -171,7 +182,7 @@ ${groups.some(group => group.members.some(member => 'position' in member)) ? `  
 
     private void bindMotor(DeviceLookup map, String id, String name, int sign, final boolean velocity,
             final double maxPower, final double counts, final double maxRpm,
-            DcMotor.ZeroPowerBehavior zeroBehavior, double[] pidf) {
+            DcMotor.ZeroPowerBehavior zeroBehavior, double[] pidf, boolean sharesPod) {
         final DcMotorEx motor = required(map, DcMotorEx.class, name);
         Output output = new Output() {
             public void apply(String command, double value) {
@@ -196,7 +207,7 @@ ${groups.some(group => group.members.some(member => 'position' in member)) ? `  
                 if (failure != null) throw failure;
             }
         };
-        claim(id, motor, output);
+        claim(id, motor, output, sharesPod && !velocity ? name : null);
         motor.setPower(0);
         motor.setDirection(direction(sign));
         motor.setZeroPowerBehavior(zeroBehavior);
