@@ -26,8 +26,7 @@
 
 /* Section tabs */
 .subtabs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
   gap: 3px;
   padding: 3px;
   margin-bottom: 14px;
@@ -37,12 +36,13 @@
 }
 
 .subtabs button {
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
   min-width: 0;
-  padding: 7px 4px;
+  padding: 7px 6px;
   font-size: 12px;
   border: 0;
   background: transparent;
@@ -107,6 +107,14 @@
   font-size: .76rem;
   line-height: 1.4;
   border-top: 1px solid var(--border);
+}
+
+.robot-stage > .robot-note {
+  margin: 0;
+  padding: .45rem .7rem;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: .76rem;
 }
 
 .robot-motion,
@@ -210,7 +218,23 @@
 
 .robot-inspector .card-head h3 {
   font-size: .9rem;
-  margin-bottom: 3px;
+  margin: 0 0 3px;
+}
+
+.robot-inspector .card-head.inline {
+  align-items: center;
+}
+
+.robot-inspector .card-head.inline h3 {
+  margin: 0;
+}
+
+.robot-inspector .card-head + .robot-note {
+  margin-top: 0;
+}
+
+.robot-inspector .card details:not(.card) {
+  margin-top: .9rem;
 }
 
 .robot-inspector .card-head p {
@@ -252,6 +276,82 @@
 .robot-calibration-actions,
 .robot-center {
   margin-top: .8rem;
+}
+
+.robot-calibration-actions > button {
+  flex: 1 1 0;
+  padding-inline: .5rem;
+  font-size: .8rem;
+}
+
+.robot-center {
+  padding: 6px 11px;
+  font-size: .8rem;
+}
+
+.robot-inspector .card > .toggle {
+  display: flex;
+  margin-top: .8rem;
+}
+
+.toggle-list {
+  display: grid;
+  gap: .7rem;
+  margin-bottom: .9rem;
+}
+
+.toggle-list .toggle {
+  justify-self: start;
+}
+
+.toggle-detail {
+  max-width: 260px;
+  padding-left: 43px;
+}
+
+/* Single-file route compatibility (Hardware section) */
+.robot-inspector .setup-compat {
+  min-width: 0;
+  margin-inline: 0;
+}
+
+.setup-compat > legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  margin-bottom: .35rem;
+  font-size: .9rem;
+  font-weight: 600;
+}
+
+.setup-compat > legend + * {
+  clear: both;
+}
+
+.setup-compat > .robot-note {
+  margin: 0 0 .7rem;
+}
+
+.setup-compat-row {
+  display: flex;
+  align-items: flex-end;
+  gap: .5rem;
+}
+
+.setup-compat-row > .field {
+  flex: 1;
+}
+
+.setup-compat-row > button {
+  flex: none;
+  padding: 7px 11px;
+  font-size: .8rem;
+}
+
+.setup-compat-error {
+  margin: .6rem 0 0;
+  color: var(--error);
+  font-size: .78rem;
 }
 
 .robot-note {
@@ -629,12 +729,24 @@
   }
 }
 
+@container (max-width: 360px) {
+  .subtabs {
+    flex-wrap: wrap;
+  }
+  .subtabs button {
+    flex-basis: calc(50% - 2px);
+  }
+}
+
+@container (max-width: 300px) {
+  .setup-compat-row {
+    flex-wrap: wrap;
+  }
+}
+
 @container (max-width: 260px) {
   .robot-fields {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .subtabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

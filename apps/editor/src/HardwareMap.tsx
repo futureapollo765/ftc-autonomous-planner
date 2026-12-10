@@ -105,8 +105,8 @@ export function HardwareMap({ project, onChange, onNotify, onOpenWheel, onOpenIm
         return <li key={row.key} className={`hw-row ${state}`} data-path={row.path}>
           <span className={`hw-kind kind-${row.kind.replace(' ', '-').toLowerCase()}`}>{row.kind}</span>
           <div className="hw-main">
-            <span className="hw-label">{row.label}</span>
-            {row.detail && <small>{row.detail}</small>}
+            <span className="hw-label" title={row.label}>{row.label}</span>
+            {row.detail && <small title={row.detail}>{row.detail}</small>}
           </div>
           <input className="mono" value={row.name} placeholder={row.fallbackName || 'not set'} spellCheck={false} autoComplete="off"
             aria-label={`${row.label} hardware-map name`} aria-invalid={found[0]?.severity === 'error' ? true : undefined}

@@ -16,9 +16,9 @@ export function ActuatorGroupInspector({project, onChange}: Props) {
   const [confirm, setConfirm] = useState<string>()
 
   return <section className="card actuator-groups" data-path="robot.actuatorGroups" aria-label="Actuator groups">
-    <div className="device-settings-head">
-      <h3>Actuator groups</h3>
-      <button type="button" className="button" onClick={() => onChange(draft => {
+    <div className="card-head inline">
+      <h3>Actuator groups <span className="count">{groups.length}</span></h3>
+      <button type="button" className="button compact" onClick={() => onChange(draft => {
         const group = createActuatorGroup(draft)
         const definitions = draft.robot.actuatorGroups ??= []
         definitions.push(group)

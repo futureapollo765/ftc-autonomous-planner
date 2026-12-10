@@ -10,16 +10,26 @@ interface FieldShellProps {
   children: (props: { invalid?: boolean; describedBy?: string }) => ReactNode
 }
 
+/** De-emphasizes a trailing unit such as "(in/s²)" without changing the label's text or accessible name. */
+export function FieldLabel({ text }: { text: ReactNode }) {
+  if (typeof text !== 'string') return <>{text}</>
+  const match = /^(.*\S)(\s+)(\([^()]+\))$/u.exec(text)
+  if (!match) return <>{text}</>
+  return <>{match[1]}{match[2]}<span className="field-unit">{match[3]}</span></>
+}
+
 /** Label + control + optional hint + inline validation message. The label text alone names the control. */
 function FieldShell({ id, label, path, hint, wide, children }: FieldShellProps) {
   const issues = useIssuesAt(path)
   const wiring = fieldIssueProps(path, issues)
   const describedBy = [hint ? `${id}-hint` : '', wiring.message ? `${id}-msg` : ''].filter(Boolean).join(' ') || undefined
   return <div className={`${wiring.className}${wide ? ' robot-wide' : ''}`} data-path={path}>
-    <label htmlFor={id}>{label}</label>
-    {children({ invalid: wiring.invalid, describedBy })}
-    {hint && <small className="field-hint" id={`${id}-hint`}>{hint}</small>}
-    {wiring.message && <div id={`${id}-msg`}>{wiring.message}</div>}
+    <label htmlFor={id}><FieldLabel text={label} /></label>
+    <div className="field-body">
+      {children({ invalid: wiring.invalid, describedBy })}
+      {hint && <small className="field-hint" id={`${id}-hint`}>{hint}</small>}
+      {wiring.message && <div id={`${id}-msg`}>{wiring.message}</div>}
+    </div>
   </div>
 }
 

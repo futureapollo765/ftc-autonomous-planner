@@ -463,8 +463,6 @@ function App() {
               onClick={isPedro ? exportRoute : exportSetup}>
               {isPedro ? 'Export Pedro route (.java)' : 'Export Java ↗'}
             </button>
-            {programName?.filename && programName.className !== project.name &&
-              <code className="export-filename">{programName.filename}</code>}
           </div>
         </div>
       </header>
@@ -492,20 +490,24 @@ function App() {
         }}
       />
       <div className="project-bar">
-        {isPedro && <label className="program-title-label" htmlFor="project-title">Program title</label>}
-        <input
-          id="project-title" className="project-name"
-          aria-label={isPedro ? "Program title" : "Project name"}
-          data-path="name"
-          aria-invalid={!!programName?.error || issues.some(issue => issue.path === 'name') || undefined}
-          placeholder={isPedro ? "Enter the autonomous menu title" : "Name this project"}
-          value={project.name}
-          onChange={(event) =>
-            change((draft) => {
-              draft.name = event.target.value;
-            })
-          }
-        />
+        <div className="program-title">
+          {isPedro && <label className="program-title-label" htmlFor="project-title">Program title</label>}
+          <input
+            id="project-title" className="project-name"
+            aria-label={isPedro ? "Program title" : "Project name"}
+            data-path="name"
+            aria-invalid={!!programName?.error || issues.some(issue => issue.path === 'name') || undefined}
+            placeholder={isPedro ? "Enter the autonomous menu title" : "Name this project"}
+            value={project.name}
+            onChange={(event) =>
+              change((draft) => {
+                draft.name = event.target.value;
+              })
+            }
+          />
+          {programName?.filename && programName.className !== project.name &&
+            <span className="export-filename" title="Java file downloaded by Export Pedro route">exports <code>{programName.filename}</code></span>}
+        </div>
         <span className="project-meta">
           <span className="chip">Mecanum</span>
           <span className="chip">{project.robot.localization.type === "drive-encoders" ? "Drive encoders + IMU" : "Tracking wheels + IMU"}</span>
@@ -598,7 +600,7 @@ function App() {
                   </button>
                 </div>
                 <IssueCallout paths={['routine.start']} />
-                <div className="fields">
+                <div className="fields three">
                   <NumberInput
                     decimals={4}
                     label={`Start X (${project.ui.distanceUnit})`}
@@ -721,7 +723,7 @@ function App() {
                     setSelectedMarkerId(undefined);
                   }}>+ Device action</button>
                 </div>
-                <p className="muted">{devices.length ? 'Device actions are inserted after the selected step, or at the start.' : 'No mechanisms yet — add an intake, flywheel or servo to schedule device actions.'} <button className="text-button" onClick={()=>{setTab('robot');setRobotSection('hardware');}}>{devices.length ? 'Manage devices' : 'Add a mechanism'}</button></p>
+                <p className="muted">{devices.length ? 'Device actions are inserted after the selected step, or at the start.' : 'No mechanisms yet — add an intake, flywheel or servo to schedule device actions.'} <button className="text-button inline" onClick={()=>{setTab('robot');setRobotSection('hardware');}}>{devices.length ? 'Manage devices' : 'Add a mechanism'}</button></p>
               </section>
               {selectedMarker && <section className="section editor-section">
                 <div className="section-title"><h2>Device action on path</h2><button className="danger-text" onClick={()=>{
@@ -802,7 +804,6 @@ function App() {
                       <SelectInput label="Heading interpolation" value={step.headingMode} onChange={value=>change(draft=>{const item=draft.routine.steps[selected];if(item.type==='bezier'){item.headingMode=value as typeof item.headingMode;if(item.headingMode==='linear'&&item.endHeading===undefined)item.endHeading=draft.routine.start.heading;}})}
                         hint={step.headingMode==='constant'?'Keeps the starting heading':step.headingMode==='linear'?'Rotates evenly to the end heading':'Faces along the curve'}><option value="constant">Constant</option><option value="linear">Linear</option><option value="tangent">Tangent</option></SelectInput>
                       {step.headingMode==='linear'&&<NumberInput decimals={4} label={`End heading (${project.ui.angleUnit})`} path={`routine.steps.${selected}.endHeading`} value={angle(step.endHeading??0)} onChange={value=>change(draft=>{const item=draft.routine.steps[selected];if(item.type==='bezier')item.endHeading=storedAngle(value,project.ui.angleUnit);})}/>}
-                      <button onClick={()=>change(draft=>smoothBezierJoin(draft,selected))} title="Align this curve’s first handle with the preceding move">Smooth join</button>
                     </>}
                     {step.type === "turn" && (
                       <NumberInput
@@ -857,6 +858,10 @@ function App() {
                         />
                       ))}
                   </div>
+                  {step.type === 'bezier' && <div className="inline-action">
+                    <button onClick={()=>change(draft=>smoothBezierJoin(draft,selected))} title="Align this curve’s first handle with the preceding move">Smooth join</button>
+                    <span className="muted">Aligns C1 with the preceding move’s ending direction.</span>
+                  </div>}
                   {'x' in step && <MoveTimingEditor project={project} index={selected} change={change} />}
                 </section>
               )}
@@ -950,68 +955,70 @@ function App() {
             </button>
           </div>
           {project.field.layout === 'biobuzz-2026' && <p className="muted field-note">BIOBUZZ schematic · Review clearance on the physical field. No automatic obstacle avoidance.</p>}
-          <div className="playback">
-            <button
-              className="play-button"
-              disabled={!currentResult || currentResult.duration === 0}
-              onClick={() => {
-                if (time >= currentResult!.duration) setTime(0);
-                setPlaying(!playing);
-              }}
-            >
-              {playing ? "Pause" : "Play"}
-            </button>
-            <input
-              // A revision temporarily clears max while compiling. Remount so native
-              // range clamping cannot leave React's change tracker at the old value.
-              key={revision}
-              aria-label="Playback timeline"
-              type="range"
-              min="0"
-              max={currentResult?.duration ?? 0}
-              step="any"
-              value={time}
-              disabled={!currentResult}
-              onChange={(event) => {
-                setPlaying(false);
-                const next = Number(event.target.value);
-                const end = currentResult?.duration ?? 0;
-                // Range controls round decimal values, even with step="any".
-                // Preserve the exact endpoint so final commands and cleanup are visible.
-                setTime(Math.abs(next - end) <= 1e-12 * Math.max(1, end) ? end : next);
-              }}
-            />
-            <span className="time">
-              {time.toFixed(2)} / {(currentResult?.duration ?? 0).toFixed(2)} s
-            </span>
-          </div>
-          <div className={`trajectory-status ${previewState}`} role="status">
-            <span className={`status-dot ${previewState}`} aria-hidden="true" />
-            <div>
-              <strong>
-                <span>{currentResult
-                  ? previewLabel
-                  : "Geometric preview"}</span>
-                {previewState === 'failed' && <span className="status-tag">Preview unavailable</span>}
-              </strong>
-              {previewState === 'failed' && errors.length > 0 ? <>
-                <small className="status-help">
-                  The preview can’t compile while there {errors.length === 1 ? 'is 1 error' : `are ${errors.length} errors`}. Fix {errors.length === 1 ? 'it' : 'them'} under <button className="text-button inline" onClick={()=>setProblemsOpen(true)}>Problems</button>; the dashed path stays editable and saving still works.
-                </small>
-                <details className="status-details"><summary>Details</summary><small>{status}</small></details>
-              </> : <small>
-                {currentResult
-                  ? (browserOnly ? "Estimated timing · use the local app for library-generated preview" : isPedro ? "Estimated playback timing · Pedro controls motion on the robot" : "Commanded timing · physical tracking requires robot testing")
-                  : status}
-              </small>}
-              {previewState === 'failed' && errors.length === 0 && <small className="status-help">
-                The dashed path is still editable, and saving and export still work.
-              </small>}
+          <div className="transport">
+            <div className="playback">
+              <button
+                className="play-button"
+                disabled={!currentResult || currentResult.duration === 0}
+                onClick={() => {
+                  if (time >= currentResult!.duration) setTime(0);
+                  setPlaying(!playing);
+                }}
+              >
+                {playing ? "Pause" : "Play"}
+              </button>
+              <input
+                // A revision temporarily clears max while compiling. Remount so native
+                // range clamping cannot leave React's change tracker at the old value.
+                key={revision}
+                aria-label="Playback timeline"
+                type="range"
+                min="0"
+                max={currentResult?.duration ?? 0}
+                step="any"
+                value={time}
+                disabled={!currentResult}
+                onChange={(event) => {
+                  setPlaying(false);
+                  const next = Number(event.target.value);
+                  const end = currentResult?.duration ?? 0;
+                  // Range controls round decimal values, even with step="any".
+                  // Preserve the exact endpoint so final commands and cleanup are visible.
+                  setTime(Math.abs(next - end) <= 1e-12 * Math.max(1, end) ? end : next);
+                }}
+              />
+              <span className="time">
+                {time.toFixed(2)} / {(currentResult?.duration ?? 0).toFixed(2)} s
+              </span>
             </div>
-            <span className="pose-readout">
-              X {distance(pose.x).toFixed(1)} · Y {distance(pose.y).toFixed(1)}{" "}
-              · {angle(pose.heading).toFixed(1)} {project.ui.angleUnit}
-            </span>
+            <div className={`trajectory-status ${previewState}`} role="status">
+              <span className={`status-dot ${previewState}`} aria-hidden="true" />
+              <div>
+                <strong>
+                  <span>{currentResult
+                    ? previewLabel
+                    : "Geometric preview"}</span>
+                  {previewState === 'failed' && <span className="status-tag">Preview unavailable</span>}
+                </strong>
+                {previewState === 'failed' && errors.length > 0 ? <>
+                  <small className="status-help">
+                    The preview can’t compile while there {errors.length === 1 ? 'is 1 error' : `are ${errors.length} errors`}. Fix {errors.length === 1 ? 'it' : 'them'} under <button className="text-button inline" onClick={()=>setProblemsOpen(true)}>Problems</button>; the dashed path stays editable and saving still works.
+                  </small>
+                  <details className="status-details"><summary>Details</summary><small>{status}</small></details>
+                </> : <small>
+                  {currentResult
+                    ? (browserOnly ? "Estimated timing · use the local app for library-generated preview" : isPedro ? "Estimated playback timing · Pedro controls motion on the robot" : "Commanded timing · physical tracking requires robot testing")
+                    : status}
+                </small>}
+                {previewState === 'failed' && errors.length === 0 && <small className="status-help">
+                  The dashed path is still editable, and saving and export still work.
+                </small>}
+              </div>
+              <span className="pose-readout">
+                X {distance(pose.x).toFixed(1)} · Y {distance(pose.y).toFixed(1)}{" "}
+                · {angle(pose.heading).toFixed(1)} {project.ui.angleUnit}
+              </span>
+            </div>
           </div>
           <DevicePreview project={project} result={currentResult} time={time}/>
         </section>

@@ -58,6 +58,7 @@ export function PedroSettings({project,onChange}:{project:Project;onChange:(muta
   <details className="card" open data-path="pedroRuntime">
     <summary>Autonomous behavior <CountBadge issues={runtimeIssues} /></summary>
     <p className="muted robot-note">The follower applies heading protection after selecting its calibration at INIT. The path uses your speed and acceleration limits. The wheel power cap stays live.</p>
+    <h4>Power and heading limits</h4>
     <div className="robot-fields">
       {([
         ['maxDrivePower', 'Maximum wheel power'], ['maxPathSpeed', 'Fraction of calibrated path speed'], ['headingKpLimit', 'Effective heading P limit (power/rad)'],
@@ -65,22 +66,25 @@ export function PedroSettings({project,onChange}:{project:Project;onChange:(muta
       ] as const).map(([key, label]) => <NumberInput key={key} precise label={label} value={policy[key]} path={`pedroRuntime.${key}`}
         onChange={value => onChange(draft => { (draft.pedroRuntime ??= {})[key] = value; })}/>)}
     </div>
-    <div className="robot-fields">
+    <h4>Startup and saved calibration</h4>
+    <div className="toggle-list">
       <Toggle label="Enable startup power ramp" checked={policy.useStartupPowerRamp}
         onChange={value => onChange(draft => { (draft.pedroRuntime ??= {}).useStartupPowerRamp = value; })}/>
-      {policy.useStartupPowerRamp && <NumberInput label="Translation ramp (power/s)" precise path="pedroRuntime.driveStartupPowerPerSecond"
-        value={policy.driveStartupPowerPerSecond}
-        onChange={value => onChange(draft => { (draft.pedroRuntime ??= {}).driveStartupPowerPerSecond = value; })}/>}
+      {policy.useStartupPowerRamp && <div className="toggle-detail">
+        <NumberInput label="Translation ramp (power/s)" precise path="pedroRuntime.driveStartupPowerPerSecond"
+          value={policy.driveStartupPowerPerSecond}
+          onChange={value => onChange(draft => { (draft.pedroRuntime ??= {}).driveStartupPowerPerSecond = value; })}/>
+      </div>}
       {([['useSavedCalibration', 'Load matching saved calibration'], ['requireSavedCalibration', 'Require saved calibration']] as const).map(([key,label]) =>
         <Toggle key={key} label={label} checked={policy[key]} onChange={value => onChange(draft => { (draft.pedroRuntime ??= {})[key] = value; })}/>)}
-      <TextInput label="Saved calibration profile ID" path="pedroRuntime.savedProfileId" mono wide
-        value={project.pedroRuntime?.savedProfileId ?? ''} placeholder="ftcplan"
-        hint="Use the ID used by the robot’s calibration tool. Leave blank for ftcplan."
-        onChange={value => onChange(draft => {
-          if (value) (draft.pedroRuntime ??= {}).savedProfileId = value;
-          else if (draft.pedroRuntime) delete draft.pedroRuntime.savedProfileId;
-        })}/>
     </div>
+    <TextInput label="Saved calibration profile ID" path="pedroRuntime.savedProfileId" mono
+      value={project.pedroRuntime?.savedProfileId ?? ''} placeholder="ftcplan"
+      hint="Use the ID used by the robot’s calibration tool. Leave blank for ftcplan."
+      onChange={value => onChange(draft => {
+        if (value) (draft.pedroRuntime ??= {}).savedProfileId = value;
+        else if (draft.pedroRuntime) delete draft.pedroRuntime.savedProfileId;
+      })}/>
     <IssueCallout paths={['pedroRuntime.requireSavedCalibration']} />
   </details></>;
 }

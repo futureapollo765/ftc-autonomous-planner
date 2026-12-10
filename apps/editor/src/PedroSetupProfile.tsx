@@ -59,19 +59,21 @@ export function PedroSetupProfilePanel({setup}: {setup: ReturnType<typeof usePed
       setError('');
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to read this setup.'); }
   }
-  return <fieldset className="fields" id="pedro-route-setup" data-path="pedroSetup">
+  return <fieldset className="card setup-compat" id="pedro-route-setup" data-path="pedroSetup">
     <legend>Single-file route compatibility</legend>
-    <label className="field wide">Compare routes with
-      <select value={setup.state.selected} onChange={e => {setup.select(e.target.value as Selection); setError('');}}>
-        <option value="project">Current project configuration</option>
-        {setup.state.exported && <option value="exported">Last exported setup · {setup.state.exported.name}</option>}
-        {setup.state.imported && <option value="imported">Imported robot setup · {setup.state.imported.name}</option>}
-      </select>
-    </label>
-    <button type="button" className="button" onClick={() => input.current?.click()}>Import robot setup</button>
+    <p className="muted robot-note">Select the setup installed in TeamCode. Import its full setup ZIP or manifest.json to check runner features and device bindings.</p>
+    <div className="setup-compat-row">
+      <label className="field">Compare routes with
+        <select value={setup.state.selected} onChange={e => {setup.select(e.target.value as Selection); setError('');}}>
+          <option value="project">Current project configuration</option>
+          {setup.state.exported && <option value="exported">Last exported setup · {setup.state.exported.name}</option>}
+          {setup.state.imported && <option value="imported">Imported robot setup · {setup.state.imported.name}</option>}
+        </select>
+      </label>
+      <button type="button" className="button" onClick={() => input.current?.click()}>Import robot setup</button>
+    </div>
     <input hidden ref={input} type="file" aria-label="Load Pedro setup manifest or ZIP" accept=".json,.zip"
       onChange={e => {const f = e.target.files?.[0]; e.target.value = ''; if (f) void open(f);}} />
-    <p className="muted robot-note">Select the setup installed in TeamCode. Import its full setup ZIP or manifest.json to check runner features and device bindings.</p>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" className="setup-compat-error">{error}</p>}
   </fieldset>;
 }

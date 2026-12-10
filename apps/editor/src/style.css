@@ -126,8 +126,10 @@ button.danger-text:hover:not(:disabled) {
 }
 .text-button.inline {
   padding: 0 2px;
+  border: 0;
   font-size: inherit;
   text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .icon-button {
   padding: 4px 9px;
@@ -226,14 +228,22 @@ header {
 }
 .primary-export {
   display: grid;
-  gap: 3px;
+  min-width: 0;
+}
+.program-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   min-width: 0;
 }
 .export-filename {
   color: var(--muted);
-  font-size: 11px;
-  overflow-wrap: anywhere;
-  text-align: center;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.export-filename code {
+  color: var(--text-2);
 }
 .program-title-label {
   color: var(--text-2);
@@ -267,6 +277,15 @@ header {
   margin-left: -8px;
   font-weight: 600;
   font-size: 15px;
+}
+@supports (field-sizing: content) {
+  /* Grow with the title so the exported filename stays beside it. */
+  .project-name {
+    field-sizing: content;
+    width: auto;
+    min-width: 12ch;
+    max-width: 360px;
+  }
 }
 .project-name:hover {
   border-color: var(--border);
@@ -339,7 +358,8 @@ main.robot-mode {
 .inspector {
   border-right: 1px solid var(--border);
   background: var(--surface);
-  align-self: start;
+  /* Stretch to the row so the panel reaches the bottom of the page; max-height keeps it sticky. */
+  align-self: stretch;
   position: sticky;
   top: 0;
   max-height: calc(100vh - 50px);
@@ -454,6 +474,9 @@ p {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+.fields.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .field {
   display: flex;
   flex-direction: column;
@@ -466,12 +489,36 @@ p {
 .field > label {
   line-height: 1.3;
 }
+.field-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+/* Fields in one grid row share their label and control tracks, so controls
+   stay aligned when a neighbouring label wraps onto a second line. */
+:is(.fields, .robot-fields) > .field {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 5px;
+}
+:is(.fields, .robot-fields) > .field > label {
+  align-self: end;
+}
+.field-unit {
+  color: var(--muted);
+  white-space: nowrap;
+}
 .field input,
 .field select {
   font-size: 12.5px;
 }
 .fields .field:last-child:nth-child(odd) {
   grid-column: 1/-1;
+}
+.fields.three .field:last-child:nth-child(odd) {
+  grid-column: auto;
 }
 .field-hint {
   color: var(--muted);
@@ -785,8 +832,26 @@ p {
   grid-template-columns: 1fr 1fr;
   margin: 0 0 12px;
 }
+.inline-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.inline-action button {
+  flex: none;
+  font-size: 12px;
+  padding: 6px 11px;
+}
+.inline-action .muted {
+  line-height: 1.4;
+}
 .device-action-editor {
   margin-bottom: 12px;
+}
+.action-notes p {
+  margin: 10px 0 0;
+  line-height: 1.45;
 }
 details summary {
   cursor: pointer;
@@ -799,20 +864,44 @@ details[open] > summary {
 
 /* ---------- Workspace ---------- */
 .workspace {
-  padding: 22px 32px 28px;
+  /* The field is sized so it and the playback controls fit on laptop screens; the
+     surrounding column keeps a readable width when a short window shrinks the field. */
+  --field-size: min(100%, 680px, max(360px, calc(100vh - 420px)));
+  --column-size: min(100%, max(var(--field-size), 600px));
+  padding: 18px 32px 28px;
   min-width: 0;
   max-width: 1100px;
   width: 100%;
   justify-self: center;
 }
+.workspace-heading,
+.mode-banner,
+.field-marker-note,
+.canvas-caption,
+.field-note,
+.transport,
+.device-preview {
+  width: var(--column-size);
+  margin-inline: auto;
+}
+.field-canvas {
+  width: var(--field-size);
+  margin-inline: auto;
+}
 .workspace-heading {
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  margin-bottom: 8px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 10px;
+}
+.workspace-heading h1 {
+  margin-bottom: 2px;
 }
 .workspace-heading button {
   font-size: 12px;
+  padding: 7px 11px;
 }
 .workspace-heading p {
   margin: 0;
@@ -820,17 +909,14 @@ details[open] > summary {
 .field-tools {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: 8px;
-  max-width: 54%;
 }
 .mode-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin: 0 auto 8px;
-  max-width: 660px;
+  margin-bottom: 8px;
   padding: 7px 8px 7px 12px;
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
@@ -840,9 +926,7 @@ details[open] > summary {
 }
 .field-canvas {
   display: block;
-  width: min(100%, 660px);
   height: auto;
-  margin-inline: auto;
   aspect-ratio: 1;
   touch-action: none;
   cursor: grab;
@@ -855,7 +939,7 @@ details[open] > summary {
   outline-offset: -2px;
 }
 .field-marker-note {
-  margin: 0 0 10px;
+  margin-block: 0 10px;
   color: var(--warning);
   font-size: 12px;
 }
@@ -865,8 +949,7 @@ details[open] > summary {
   align-items: center;
   font-size: 11px;
   color: var(--muted);
-  margin-top: -4px;
-  padding-bottom: 8px;
+  padding: 6px 0 4px;
   gap: 10px;
 }
 .calibration-link {
@@ -882,14 +965,21 @@ details[open] > summary {
   color: var(--error);
 }
 .field-note {
-  margin: 0 0 14px;
+  margin-block: 0 10px;
+  font-size: 11.5px;
+}
+.transport {
+  display: grid;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
 }
 .playback {
   display: flex;
   align-items: center;
   gap: 16px;
-  border-top: 1px solid var(--border);
-  padding-top: 18px;
 }
 .playback input {
   flex: 1;
@@ -909,15 +999,15 @@ details[open] > summary {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  margin-top: 16px;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
   font-size: 12px;
 }
 .trajectory-status.failed {
+  padding: 10px 12px;
+  border: 1px solid var(--error-border);
+  border-radius: var(--radius-sm);
   background: var(--error-soft);
-  border-color: var(--error-border);
 }
 .trajectory-status strong {
   font-weight: 500;
@@ -1254,12 +1344,6 @@ details[open] > summary {
   .project-meta {
     display: none;
   }
-  .workspace-heading {
-    gap: 15px;
-  }
-  .workspace-heading button {
-    max-width: 140px;
-  }
   .fields {
     gap: 9px;
   }
@@ -1269,36 +1353,40 @@ details[open] > summary {
 }
 @media (max-width: 720px) {
   .workspace-heading {
-    align-items: flex-start;
-    flex-wrap: wrap;
     margin-bottom: 14px;
   }
-  .field-tools {
-    justify-content: flex-start;
-    max-width: 100%;
-  }
   header {
-    align-items: flex-start;
+    align-items: stretch;
     flex-direction: column;
     padding: 14px 16px;
     gap: 12px;
   }
   .header-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
   }
-  .header-actions button {
-    flex: 1;
-    font-size: 12px;
-    padding: 8px 4px;
+  .header-actions > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
-  .header-actions .primary-export { flex: 1 1 140px; }
+  .header-actions button {
+    width: 100%;
+    min-height: 38px;
+    font-size: 12px;
+    line-height: 1.2;
+    padding: 8px 6px;
+  }
   .route-export-details { padding-inline: 16px; }
   .project-bar {
     padding: 8px 16px;
     gap: 8px;
   }
+  .program-title {
+    display: contents;
+  }
   .project-name {
-    width: 100%;
+    width: auto;
+    max-width: none;
     flex: 1 1 160px;
   }
   main,
@@ -1307,11 +1395,9 @@ details[open] > summary {
     flex-direction: column;
   }
   .workspace {
+    --field-size: 100%;
     order: -1;
     padding: 18px 16px;
-  }
-  .field-canvas {
-    max-height: none;
   }
   .inspector {
     position: static;

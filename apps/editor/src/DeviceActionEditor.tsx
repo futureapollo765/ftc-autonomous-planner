@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import type { DeviceStep, Project } from '../../../packages/project/index.ts';
 import { actionTargets, defaultDeviceCommand } from '../../../packages/project/devices.ts';
-import { SelectInput } from './fields.tsx';
+import { FieldLabel, SelectInput } from './fields.tsx';
 import { fieldIssueProps, useIssuesAt } from './issues.tsx';
 
 export function deviceActionSummary(step: DeviceStep, group = false): string {
@@ -49,24 +49,28 @@ export function DeviceActionEditor({project,step,onChange,trigger='step',path}: 
         }{command !== primary && command !== 'stop' ? ' (incompatible)' : ''}</option>)}
       </SelectInput>
       {step.command !== 'stop' && <div className={valueField.className} data-path={valuePath}>
-        <label htmlFor={valueId}>{label}</label>
-        <input id={valueId} type="number" step="any" aria-invalid={valueField.invalid}
-          value={draft && draft.value===step.value ? draft.text : displayed}
-          onBlur={()=>setDraft(null)} onChange={event=>{
-            const input = event.target.valueAsNumber;
-            const value = Number.isFinite(input) ? input / (step.command==='power'?100:1) : undefined;
-            setDraft({text:event.target.value,value});
-            if (value === undefined) { const {value:_,...withoutValue}=step; onChange(withoutValue); }
-            else onChange({...step,value});
-          }}/>
-        {range && <small className="field-hint">{range}</small>}
-        {valueField.message}
+        <label htmlFor={valueId}><FieldLabel text={label} /></label>
+        <div className="field-body">
+          <input id={valueId} type="number" step="any" aria-invalid={valueField.invalid}
+            value={draft && draft.value===step.value ? draft.text : displayed}
+            onBlur={()=>setDraft(null)} onChange={event=>{
+              const input = event.target.valueAsNumber;
+              const value = Number.isFinite(input) ? input / (step.command==='power'?100:1) : undefined;
+              setDraft({text:event.target.value,value});
+              if (value === undefined) { const {value:_,...withoutValue}=step; onChange(withoutValue); }
+              else onChange({...step,value});
+            }}/>
+          {range && <small className="field-hint">{range}</small>}
+          {valueField.message}
+        </div>
       </div>}
     </div>
-    <p className="muted">{trigger==='path'
-      ? 'Runs once as the robot passes this position, without interrupting the path. The setting stays active until another command or route completion.'
-      : 'Runs after the preceding motion step finishes. The setting stays active during later moves and waits until another command or route completion. Sequence actions separate continuous path sections.'}</p>
-    {step.command === 'velocity' && <p className="muted">{trigger==='path'?'Place this marker earlier to allow spin-up while driving.':'Add a Wait for spin-up.'} The preview does not measure whether the flywheel has reached its target.</p>}
-    {device?.kind === 'servo' && <p className="muted">Servo commands do not wait for movement. {device.stopPosition===null?'At completion, the servo holds its last commanded position.':`At completion, the servo is commanded to ${device.stopPosition}.`}</p>}
+    <div className="action-notes">
+      <p className="muted">{trigger==='path'
+        ? 'Runs once as the robot passes this position, without interrupting the path. The setting stays active until another command or route completion.'
+        : 'Runs after the preceding motion step finishes. The setting stays active during later moves and waits until another command or route completion. Sequence actions separate continuous path sections.'}</p>
+      {step.command === 'velocity' && <p className="muted">{trigger==='path'?'Place this marker earlier to allow spin-up while driving.':'Add a Wait for spin-up.'} The preview does not measure whether the flywheel has reached its target.</p>}
+      {device?.kind === 'servo' && <p className="muted">Servo commands do not wait for movement. {device.stopPosition===null?'At completion, the servo holds its last commanded position.':`At completion, the servo is commanded to ${device.stopPosition}.`}</p>}
+    </div>
   </div>;
 }
