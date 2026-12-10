@@ -27,6 +27,9 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+.envrc
+.npmrc
+.netrc
 *.pem
 *.key
 *.p12
@@ -36,3 +39,11 @@ Thumbs.db
 *.ftcplan.json
 !examples/biobuzz-pedro.ftcplan.json
 !examples/mecanum.ftcplan.json
+
+# Generated robot exports, browser captures and local-only notes
+/TeamCode/
+ftc-autonomous*.zip
+*.har
+.local/
+*.local.md
+privacy-review*.md
