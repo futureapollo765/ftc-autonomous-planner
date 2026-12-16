@@ -1,0 +1,17 @@
+Copyright (c) futureapollo765. All rights reserved.
+
+This notice applies only to original material owned by futureapollo765.
+No additional permission is granted to copy, modify, distribute, sublicense
+or commercially exploit that material without prior written permission.
+
+This notice does not limit rights under applicable law, platform terms,
+existing licenses or separate permissions. Third-party materials remain
+subject to their respective licenses and notices.
+
+The reservation covers the original planner, including its editor,
+command-line tools and original code in export templates. It makes no
+claim to teams' own routes, settings or independently authored code.
+
+The browser build includes MIT-licensed software. Its notices are in
+apps/editor/public/THIRD_PARTY_NOTICES.txt and accompany the site build.
+Separately downloaded libraries and robot SDKs retain their own licenses.
