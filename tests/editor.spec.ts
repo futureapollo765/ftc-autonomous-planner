@@ -140,7 +140,7 @@ test('edits and plays a route, restores saved data and downloads the Java bundle
   const files = unzipSync(await readFile(await bundle.path()));
   const prefix = 'TeamCode/src/main/java/org/firstinspires/ftc/teamcode/ftcplan/';
   expect(Object.keys(files).sort()).toEqual([
-    'INTEGRATION.md', 'manifest.json', 'project.ftcplan.json', 'resolved-motion.json',
+    'INTEGRATION.md', 'LICENSE', 'manifest.json', 'project.ftcplan.json', 'resolved-motion.json',
     ...['PlannedAuto.java', 'PlannedRobotConfig.java', 'PlannedRoute.java', 'PlannerMecanumDrive.java', 'TrackingWheelMath.java']
       .map(filename => prefix + filename),
   ].sort());

@@ -43,7 +43,13 @@ test('two motor outputs can share their encoder inputs with tracking pods', asyn
   await expect(javaButton).toBeDisabled();
   await page.getByLabel('Device motor port').fill('1');
   await expect(javaButton).toBeEnabled();
-  expect((await download(page, 'Export Pedro route (.java)')).toString()).toContain('class SharedEncoderTest extends PlannedPedroAuto');
+  const license = await readFile(new URL('../LICENSE', import.meta.url), 'utf8');
+  const href = await page.locator('link[rel="license"][href$="/LICENSE.txt"]').getAttribute('href');
+  const published = await page.request.get(new URL(href!, page.url()).href);
+  expect(await published.text()).toBe(license);
+  const java = (await download(page, 'Export Pedro route (.java)')).toString();
+  expect(java).toContain('class SharedEncoderTest extends PlannedPedroAuto');
+  expect(java.split(license)).toHaveLength(2);
   const zip = unzipSync(await download(page, 'Export full robot setup'));
   const restored = parseProject(strFromU8(zip['project.ftcplan.json']));
   expect(restored.robot.localization.pods).toEqual(project.robot.localization.pods);
@@ -106,6 +112,10 @@ test('Pages preserves marker playback and downloads exactly the same Java bundle
     const bytes = await download(page, project.exportTarget === 'pedro-3.0' ? 'Export full robot setup' : 'Export Java ↗');
     const actual = Object.fromEntries(Object.entries(unzipSync(bytes)).map(([name, value]) => [name, strFromU8(value)]));
     expect(actual).toEqual(await exportBundle(project));
+    expect(actual.LICENSE).toBe(await readFile(new URL('../LICENSE', import.meta.url), 'utf8'));
+    for (const [name, source] of Object.entries(actual)) {
+      if (name.endsWith('.java')) expect(source.split(actual.LICENSE), name).toHaveLength(2);
+    }
   }
   expect(errors).toEqual([]);
 });

@@ -173,13 +173,14 @@ a field point. Both backends dispatch each marker once and preserve boundary
 ordering. Stop, interruption or command failure prevents subsequent output
 commands; Pedro also stops marker dispatch on motion timeout.
 
-Both backends include the same generated `PlannedDevices.java` when at least
-one device is enabled:
+Pedro setups always include `PlannedDevices.java` so new routes can use the
+shared runner. Road Runner includes it when a device is enabled. The totals
+below include the [license](../LICENSE) file in each full export.
 
 | Export | Without enabled devices | With enabled devices |
 | --- | --- | --- |
-| Pedro | 10 files, including 6 Java sources | 11 files, including 7 Java sources |
-| Road Runner | 9 files, including 5 Java sources | 10 files, including 6 Java sources |
+| Pedro | 22 files, including 17 Java sources | 22 files, including 17 Java sources |
+| Road Runner | 10 files, including 5 Java sources | 11 files, including 6 Java sources |
 
 Enabled devices bind during initialization, with motor and continuous-servo
 outputs zeroed. Route commands are gated until Start. The controller checks

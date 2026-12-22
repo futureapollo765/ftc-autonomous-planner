@@ -102,7 +102,8 @@ test('servo and continuous-servo configuration exports Road Runner and preserves
   await page.getByRole('slider',{name:'Playback timeline'}).press('End');
   await expect(page.getByTestId('device-state-device-1')).toContainText('Position 0.2 on completion');
   const files=unzipSync(await download(page,/Export Java/));
-  expect(Object.keys(files)).toHaveLength(10);
+  expect(Object.keys(files)).toHaveLength(11);
+  expect(strFromU8(files[prefix+'PlannedDevices.java'])).toContain(strFromU8(files.LICENSE));
   expect(strFromU8(files[prefix+'PlannedRoute.java'])).toContain('stopAndAdd');
   expect(strFromU8(files[prefix+'PlannedDevices.java'])).toContain('bindContinuousServo');
   await page.getByRole('button',{name:'Robot inspector',exact:true}).click();

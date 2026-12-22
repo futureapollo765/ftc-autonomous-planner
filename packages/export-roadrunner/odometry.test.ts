@@ -94,7 +94,7 @@ test('drive encoder exports retain the legacy localization mode', async () => {
   const bundle = await exportBundle(exampleProject());
   assert.match(bundle[packagePath + 'PlannedRobotConfig.java'], /USE_TRACKING_WHEELS = false/);
   assert.match(bundle[packagePath + 'PlannedRobotConfig.java'], /POD_NAMES = new String\[\]\{\}/);
-  assert.equal(Object.keys(bundle).length, 9);
+  assert.equal(Object.keys(bundle).length, 10);
 });
 
 test('Road Runner uses the same intrinsic ZYX mount when switching backends', async () => {

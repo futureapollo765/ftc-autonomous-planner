@@ -40,6 +40,8 @@ test('CLI exports one titled Java file, updates its own route, and refuses confl
   assert.equal(first.status, 0, first.stderr);
   assert.deepEqual(readdirSync(output), ['BlueHive.java']);
   const original = readFileSync(routeFile, 'utf8');
+  const license = readFileSync(join(repo, 'LICENSE'), 'utf8');
+  assert.equal(original.split(license).length, 2);
   assert.match(original, /@Autonomous\(name = "Blue Hive", group = "Planner"\)/);
   assert.match(original, /public final class BlueHive extends PlannedPedroAuto/);
   const identical = runExport('export', straight('Blue Hive'), output);
@@ -50,6 +52,7 @@ test('CLI exports one titled Java file, updates its own route, and refuses confl
   const updated = readFileSync(routeFile, 'utf8');
   assert.match(updated, /21\.25/);
   assert.notEqual(updated, original);
+  assert.equal(updated.split(license).length, 2);
   for (const title of ['BlueHive', 'bluehive']) {
     const conflict = runExport('export', straight(title), output);
     assert.equal(conflict.status, 1);

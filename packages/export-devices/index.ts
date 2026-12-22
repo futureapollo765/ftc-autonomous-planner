@@ -1,3 +1,4 @@
+import { licensedJava } from '../export/license.ts';
 import type { Project } from '../project/index.ts';
 import { groupOutputs, sharedMotorPod } from '../project/devices.ts';
 
@@ -63,7 +64,7 @@ ${groupCases.join('\n')}
                 for (String name : ${encoderNames}.clone()) reservePod(map, name);
             }
             claimed.add(required(map, IMU.class, IMU_NAME));`;
-  return {[`${javaDirectory}PlannedDevices.java`]: `package org.firstinspires.ftc.teamcode.ftcplan;
+  return {[`${javaDirectory}PlannedDevices.java`]: licensedJava(`package org.firstinspires.ftc.teamcode.ftcplan;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpModeManagerImpl;
 import com.qualcomm.robotcore.hardware.CRServo;
@@ -294,5 +295,5 @@ ${groups.some(group => group.members.some(member => 'position' in member)) ? `  
                 || error instanceof CancellationException;
     }
 }
-`};
+`)};
 }

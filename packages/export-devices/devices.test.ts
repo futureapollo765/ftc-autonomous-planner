@@ -197,5 +197,5 @@ test('both exporters bind enabled devices, split motion at commands and support 
   assert.ok(emptyRegistry);
   assert.doesNotMatch(emptyRegistry, /bind(?:Motor|Servo|ContinuousServo)\(map,/);
   empty.exportTarget='roadrunner-1.0';empty.routine.steps=[{type:'line',x:0,y:-40}];
-  assert.equal(Object.keys(await exportRoadRunnerBundle(empty)).length,9);
+  assert.equal(Object.keys(await exportRoadRunnerBundle(empty)).length,10);
 });

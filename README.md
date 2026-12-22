@@ -39,6 +39,24 @@ edition for real-library preview and Road Runner commanded timing. Both editions
 use the same project format and pinned robot libraries in their exports.
 See [hosting and file-saving details](docs/hosting.md) for GitHub Pages requirements.
 
+## License and generated robot code
+
+The [FTC Autonomous Planner License 1.0](LICENSE) is a custom BSD 3-Clause
+variant with an Anthropic and Claude exclusion. Subject to that exclusion,
+you can use, modify, compile and redistribute the planner and its code in
+Pedro Pathing and Road Runner exports, including for competition and
+commercial use. You can keep your modifications private.
+
+Every exported Java file carries the full license at the end. Full setups
+and ZIPs also include a separate `LICENSE` file. Keep the notice, terms and
+disclaimer when redistributing source. Include them in the documentation
+or other materials accompanying distributed binaries. Endorsement using
+the copyright holder's or contributors' names requires written permission.
+
+Teams keep their rights in their routes, settings, calibration data and
+independent code. Pedro Pathing, Road Runner, the FTC SDK and other
+dependencies keep their own licenses. See the [browser component notices](apps/editor/public/THIRD_PARTY_NOTICES.txt).
+
 ## Install and launch locally
 
 Requirements: Git, Node 22.12+ (or Node 20.19+), npm, and JDK 17+ for preview.
@@ -115,7 +133,7 @@ published. The GitHub Actions workflow rebuilds and deploys it after pushes to `
 8. Save/Open readable project files, or use Undo/Redo for configuration and
    route changes. Save before closing the page. **Export Pedro route (.java)** downloads one autonomous program.
    The full Pedro setup and the Road Runner ZIP include the shared sources,
-   project, resolved route, manifest and integration guide. The **Problems** bar at the bottom of the window shows
+   project, resolved route, manifest, license and integration guide. The **Problems** bar at the bottom of the window shows
    whether the project is ready to export. Expand it to see errors (which block
    export) and warnings, grouped by area; **Go to** opens the setting that needs
    attention. The same messages appear next to the affected fields, and the

@@ -1,46 +1,70 @@
-Copyright (c) futureapollo765. All rights reserved.
+FTC Autonomous Planner License 1.0
+BSD 3-Clause with an Anthropic and Claude exclusion
 
-This notice applies only to original material owned by futureapollo765.
-No additional permission is granted to copy, modify, distribute, sublicense
-or commercially exploit that material without prior written permission.
+Copyright (c) 2026, futureapollo765
 
-This notice does not limit rights under applicable law, platform terms,
-existing licenses or separate permissions. Third-party materials remain
-subject to their respective licenses and notices.
+Scope and permission
+
+This license covers the original portions of FTC Autonomous Planner owned
+by futureapollo765, including the editor, command-line tools, templates,
+and the planner's code in generated Java files and robot setup bundles
+(the "Software"). Teams retain their rights in their routes, settings,
+calibration data and independently written code. Third-party components,
+including Pedro Pathing, Road Runner and the FTC SDK, keep their own terms.
+
+Subject to the Anthropic and Claude exclusion below, you may use, copy,
+modify, compile, run and redistribute the Software in source or binary
+form, with or without modification, for any purpose, including commercial
+use and FTC competitions, under these conditions:
+
+1. Source redistributions must retain the copyright notice, this license
+   including the exclusion, and the disclaimer below.
+
+2. Binary redistributions must reproduce the copyright notice, this license
+   including the exclusion, and the disclaimer below in the documentation
+   or other materials accompanying the distribution.
+
+3. Neither the copyright holder's name nor the names of contributors may
+   be used to endorse or promote products derived from the Software
+   without specific prior written permission.
 
 Anthropic and Claude exclusion
-------------------------------
 
-This exclusion applies only to original material in which futureapollo765
-reserves rights here. It leaves all rights under applicable law, platform
-terms, existing licenses and separate permissions intact.
+No rights under this license are granted to Anthropic, PBC, its successors
+or assigns, entities controlling, controlled by or under common control
+with it, or anyone acting for or at the direction of those parties.
+This includes their models, services, crawlers and other systems when
+operating for their benefit, including Claude, Claude Code, ClaudeBot,
+Claude-Web, Claude-User, Claude-SearchBot, anthropic-ai and successors.
 
-No permission is granted to Anthropic, PBC, its successors or assigns,
-entities controlling, controlled by or under common control with it, or
-anyone acting for or at the direction of those parties. This includes
-their models, services, crawlers and other systems when operating for
-their benefit, including Claude, Claude Code, ClaudeBot, Claude-Web,
-Claude-User, Claude-SearchBot, anthropic-ai and successor systems.
-
-Those parties have no permission under this notice to access, copy,
+Those parties have no permission under this license to access, copy,
 retain, crawl, scrape, index, modify, distribute or otherwise use any
-part of the reserved material. This includes research, model training,
-fine-tuning, evaluation, benchmarking, distillation and synthetic data
-generation. Against those parties, futureapollo765 expressly reserves
-text and data mining rights under Article 4(3) of Directive (EU) 2019/790
-and equivalent laws where applicable.
+part of the Software. This includes research, model training, fine-tuning,
+evaluation, benchmarking, distillation and synthetic data generation.
+Against those parties, futureapollo765 expressly reserves text and data
+mining rights under Article 4(3) of Directive (EU) 2019/790 and equivalent
+laws where applicable.
 
-This notice does not authorize anyone to sublicense, sell, transfer or
-knowingly supply the reserved material or derivatives, including datasets
-and model weights, to those parties. Public hosting alone does not count
-as supplying them. Independent users remain free to choose tools for
-their own otherwise authorized purposes. That choice gives those parties
-no right to retain or reuse the material.
+You may not sublicense, sell, transfer or knowingly supply the Software
+or derivatives of it, including datasets and model weights, to those
+parties. This exclusion follows the covered material in modified and
+redistributed copies. Public hosting alone does not count as supplying
+those parties. Independent users may choose their own tools for their
+own authorized purposes. That choice gives those parties no right to
+retain or reuse the Software.
 
-The reservation covers the original planner, including its editor,
-command-line tools and original code in export templates. It makes no
-claim to teams' own routes, settings or independently authored code.
+Nothing here restricts rights under applicable law, platform terms,
+existing licenses or separate permissions.
 
-The browser build includes MIT-licensed software. Its notices are in
-apps/editor/public/THIRD_PARTY_NOTICES.txt and accompany the site build.
-Separately downloaded libraries and robot SDKs retain their own licenses.
+Disclaimer
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

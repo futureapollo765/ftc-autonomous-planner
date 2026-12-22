@@ -1,3 +1,4 @@
+import { licensedBundle, licensedJava } from '../export/license.ts';
 import { PEDRO_CALIBRATION_KEYS, WHEEL_ROLES, podHardwareName, canonicalJson, configurationHash, pedroRuntimeSettings, projectHash, serializeProject, validateProject, type Project } from '../project/index.ts';
 import { trackingWheelModel } from '../geometry/index.ts';
 import { resolvedGeometryWarnings, resolvePedroProject, type ResolvedPedroMotion, type PedroMove } from '../planning/pedro.ts';
@@ -222,7 +223,7 @@ ${large?.source() ?? ''}}
 
 /** This class is also compiled and sampled by the desktop worker's geometry parity check. */
 export function generatePedroRoute(motion: ResolvedPedroMotion): string {
-  return routeSource(motion);
+  return licensedJava(routeSource(motion));
 }
 
 function exportIssues(project: Project) {
@@ -240,7 +241,7 @@ export function exportPedroProgram(project: Project, title: string, knownTitles:
   exportIssues(project);
   const problems = pedroRouteCompatibility(project, profile);
   if (problems.length) throw new Error(problems.join('\n'));
-  return { filename: name.filename, source: routeSource(resolvePedroProject(project).motion, name) };
+  return { filename: name.filename, source: licensedJava(routeSource(resolvePedroProject(project).motion, name)) };
 }
 
 function generateConfiguration(project: Project, template: string): string {
@@ -325,7 +326,7 @@ export function exportPedroBundleWithAssets(project: Project, assets: PedroExpor
     const source = name === 'PlannedPedroConfig' ? generateConfiguration(project, template) : template;
     return [`${javaDirectory}${name}.java`, source];
   });
-  return {
+  return licensedBundle({
     ...deviceJavaFiles(project, true),
     ...Object.fromEntries(sources),
     [`${javaDirectory}TrackingWheelMath.java`]: trackingMath,
@@ -334,7 +335,7 @@ export function exportPedroBundleWithAssets(project: Project, assets: PedroExpor
     'resolved-motion.json': canonicalJson(resolved, 2) + '\n',
     'manifest.json': JSON.stringify({ formatVersion: 1, backend: 'pedro-3.0', projectHash: projectHash(project), configurationHash: configurationHash(project), calibration: project.pedroCalibration?.provenance, dependencies: pins, pedroSetup: createPedroSetupProfile(project), warnings }, null, 2) + '\n',
     'INTEGRATION.md': integrationGuide(project, pins, warnings.map(warning => warning.message), hasDevices),
-  };
+  });
 }
 
 

@@ -45,9 +45,23 @@ test('built browser exporters embed all assets and produce byte-identical CLI bu
     const source = await readFile(artifact, 'utf8');
     assert.doesNotMatch(source, /node:fs|node:child_process|__vite-browser-external|fetch\(/u);
     const browser = await import(pathToFileURL(artifact).href) as { exportBundle: typeof exportBundle };
+    const license = await readFile(new URL('../../LICENSE', import.meta.url), 'utf8');
+    assert.match(license, /Anthropic and Claude exclusion/);
+    assert.doesNotMatch(license, /\*\//);
     const projects = [exampleProject(), pedroExampleProject()];
     for (const project of [...projects, ...projects.map(configured)]) {
-      assert.deepEqual(await browser.exportBundle(project), await exportBundle(project));
+      const bundle = await browser.exportBundle(project);
+      assert.deepEqual(bundle, await exportBundle(project));
+      assert.equal(bundle.LICENSE, license);
+      assert.match(bundle['INTEGRATION.md'], /\(LICENSE\)/);
+      for (const [name, text] of Object.entries(bundle)) {
+        if (name.endsWith('.java')) {
+          assert.equal(text.split(license).length, 2, name);
+          assert.ok(text.endsWith(`/*\n${license}*/\n`), name);
+        } else if (name.endsWith('.json')) {
+          assert.equal(text.includes(license), false, name);
+        }
+      }
     }
     const invalid = configured(pedroExampleProject());
     invalid.robot.devices![0].enabled = false;

@@ -1,3 +1,4 @@
+import { licensedBundle, licensedJava } from '../export/license.ts';
 import {
   CALIBRATION_KEYS,
   WHEEL_ROLES,
@@ -73,7 +74,7 @@ export function generateRoute(motion: ResolvedMotion): string {
       }
     })
     .join("\n");
-  return `${packageLine}
+  return licensedJava(`${packageLine}
 import com.acmerobotics.roadrunner.MinVelConstraint;
 import com.acmerobotics.roadrunner.TranslationalVelConstraint;
 import java.util.Arrays;
@@ -123,7 +124,7 @@ ${operations}
         return builder;
     }
 }
-`;
+`);
 }
 
 function generateConfiguration(
@@ -230,7 +231,7 @@ export function exportRoadRunnerBundleWithAssets(
   const localizationGuide = project.robot.localization.type === "drive-encoders"
     ? "The localizer uses all four drive encoders and the universal IMU."
     : "The localizer uses the configured tracking-wheel encoders and universal IMU. Each pod's rolling direction and signed offset are derived from its position relative to the pose origin. The runtime subtracts rotational wheel travel before solving translation, for both position increments and velocity. Bind each pod to the DcMotorEx hardware-map device for its encoder port. Each pod must use its own encoder channel. A passive pod may use the encoder connector of a drive motor or an open-loop mechanism motor. Use the existing motor's SDK hardware name for the pod source. The localizer reads those devices without setting motor mode, direction, or power. Counts per revolution means decoded counts per tracking wheel revolution, including any gearing. Measure effective diameter and encoder signs on the robot.";
-  return {
+  return licensedBundle({
     ...deviceJavaFiles(project),
     [`${javaDirectory}TrackingWheelMath.java`]: trackingMath,
     [`${javaDirectory}PlannedRoute.java`]: generateRoute(resolved.motion),
@@ -256,5 +257,5 @@ export function exportRoadRunnerBundleWithAssets(
         2,
       ) + "\n",
     "INTEGRATION.md": `# Generated robot autonomous\n\nUse the Road Runner quickstart at commit ${pins.quickstartCommit}. Copy this bundle's TeamCode directory into that checkout. The generated classes are confined to the ftcplan package.\n\nThe runtime uses hardware-map names from PlannedRobotConfig. Hub and port references remain wiring notes. Configure those names in the Robot Controller. ${localizationGuide}\n\nBefore pressing Start, place the chassis origin at (${resolved.motion.start.x}, ${resolved.motion.start.y}) inches with heading ${resolved.motion.start.heading} radians, measured counterclockwise from field +X. The OpMode sets this field pose during initialization and captures the encoder and IMU baselines on Start. Stop or failure zeros the drive outputs.\n\nCalibration provenance is **${project.calibration.provenance}**. The example values are assumptions and require robot measurement and Road Runner tuning. Feedforward uses volts, inches/second, and inches/second². Effective track width is a calibrated kinematic parameter. Encoder direction is relative to SDK motor FORWARD counts. RawEncoder removes motor direction before applying encoder direction.\n\nRoad Runner path markers use each move’s arc-length fraction (0 at its start, 1 at its end). Native afterDisp callbacks follow commanded trajectory progress, preserving the continuous motion profile; actual robot tracking can lag the planned trigger location. Same-position markers follow their listed order, and endpoint markers run before a following standalone device command. Physical trigger placement requires robot testing.\n\nPer-move travel speed limits are combined with the drivetrain’s wheel and angular velocity limits. A target travel time supplies a nominal translation speed from the move’s geometric length. The native trajectory profile also applies acceleration and braking, so an actual move can take longer. A Wait step holds for its configured duration.\n\nThe preview describes commanded motion. Physical tracking and calibration require robot testing. ${hasDevices ? "This export includes configured mechanism actions." : "This export contains drivetrain actions only."}\n\n${hasDevices ? deviceIntegrationGuide : ""}`,
-  };
+  });
 }
